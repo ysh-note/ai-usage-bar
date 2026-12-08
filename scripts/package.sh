@@ -24,7 +24,7 @@ cat > "$stage/extension.vsixmanifest" <<EOF
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
     <Identity Language="en-US" Id="ai-usage-bar" Version="$version" Publisher="$publisher"/>
-    <DisplayName>AI Usage Bar</DisplayName>
+    <DisplayName>QuotaRings - AI Usage Bar</DisplayName>
     <Description xml:space="preserve">Display Claude, Codex (GPT), and Antigravity (Gemini) usage limits in the VS Code status bar and Activity Bar</Description>
     <Tags>ai,usage,claude,codex,gpt,gemini,antigravity,rate limit,quota,status bar</Tags>
     <Categories>Other,Visualization</Categories>

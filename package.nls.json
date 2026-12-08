@@ -1,5 +1,5 @@
 {
-  "displayName": "AI Usage Bar",
+  "displayName": "QuotaRings - AI Usage Bar",
   "description": "Display Claude, Codex (GPT), and Antigravity (Gemini) usage limits in the VS Code status bar and Activity Bar",
   "view.panel.name": "AI Usage & Profiles",
   "cmd.refresh": "AI Usage: Refresh Now",

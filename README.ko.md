@@ -1,4 +1,4 @@
-# AI Usage Bar (한국어 안내)
+# QuotaRings - AI Usage Bar (한국어 안내)
 
 **Claude Code · Codex(GPT) · Antigravity(Gemini / 3P)** 사용 한도를 VS Code 하단 상태바와 액티비티바 패널에 원하는 형식으로 띄우는 확장입니다.
 외부 의존 패키지와 빌드 단계가 없는 순수 JS로 작성되었고, 로그인 토큰이나 브라우저 쿠키를 읽지 않습니다.

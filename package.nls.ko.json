@@ -1,5 +1,5 @@
 {
-  "displayName": "AI Usage Bar",
+  "displayName": "QuotaRings - AI Usage Bar",
   "description": "Claude · Codex(GPT) · Antigravity(Gemini) 사용 한도를 상태바와 액티비티바에 원하는 형식으로 표시",
   "view.panel.name": "AI 사용량 & 프로필",
   "cmd.refresh": "AI 사용량: 지금 새로고침",

@@ -50,7 +50,7 @@
       "activitybar": [
         {
           "id": "aiUsageBar",
-          "title": "AI Usage Bar",
+          "title": "QuotaRings",
           "icon": "assets/activity-rings.svg"
         }
       ]

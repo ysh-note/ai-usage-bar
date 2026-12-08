@@ -1,4 +1,4 @@
-# AI Usage Bar
+# QuotaRings - AI Usage Bar
 
 Track your **Claude Code**, **Codex (GPT)**, and **Antigravity (Gemini & 3P)** rate limits directly in the VS Code status bar and Activity Bar — with custom rounded pill gauges, agent icons, and switchable profiles.
 
