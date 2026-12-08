@@ -2,6 +2,8 @@ test/**
 scripts/**
 docs/**
 desktop/**
+desktop-tauri/**
+.github/**
 *.vsix
 .vscodeignore
 .gitignore

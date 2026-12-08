@@ -68,18 +68,17 @@ Use the **Status Bar** tab in the Activity Bar panel for live visual editing, or
 - `aiUsage.alignment` / `aiUsage.priority` / `aiUsage.refreshSeconds`
 - `aiUsage.codexPath` / `aiUsage.agyPath`: Optional manual CLI paths
 
-## macOS Floating Desktop Widget (`QuotaRings.app`)
+## Cross-Platform Floating Desktop Widget (macOS · Windows · Linux)
 
-Want the concentric 3-ring widget floating in the bottom-right corner of your screen even when VS Code is closed? Build the standalone ~690 KB native macOS SwiftUI app (shares `~/.cache/ai-usage-bar/*.json` with the extension):
+Want the concentric 3-ring widget or mini status bar floating in the bottom-right corner of your screen even when VS Code is closed? Download the prebuilt installer for **macOS (`.dmg`)**, **Windows (`.exe` / `.msi`)**, or **Linux (`.AppImage` / `.deb`)** from [GitHub Releases](https://github.com/ysh-note/ai-usage-bar/releases).
 
-```sh
-npm run build-desktop
-open desktop/build/QuotaRings.app
-```
-
+- Built with **Tauri v2** (`desktop-tauri/`) — ~5–8 MB native binary, zero Node.js required, shares `~/.cache/ai-usage-bar/*.json` with the VS Code extension
 - Always-on-top frosted-glass **3-Ring Orb** or **Mini Bar** floating in the bottom-right (freely draggable, remembers position & size)
 - Click to expand into a resizable card with **Details** and **Customize** tabs (ring slot agent/window/color picker, `S/M/L` size, opacity, presets, warn/danger thresholds, pin open)
-- Native macOS Menu Bar icon with quick stats, style switch, & Show/Hide toggle
+- Native system tray / Menu Bar icon with quick toggle & reset
+- Also includes an ultra-lightweight native macOS SwiftUI build (`npm run build-desktop`, ~1.3 MB)
+
+> **macOS note (unsigned open-source build)**: On first launch after downloading from GitHub Releases, run `xattr -cr /Applications/QuotaRings.app`.
 
 ## Development & Publishing
 

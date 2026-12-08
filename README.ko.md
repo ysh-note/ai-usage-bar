@@ -32,18 +32,17 @@
 | `항목` | `pill`(사용 막대), `leftPill`(남은 막대), `ring`(사용 도넛 링), `leftRing`(남은 도넛 링), `used`(사용 %), `left`(남음 %), `reset`(남은 시간), `resetAt`(리셋 시각), `bar`(사용 글자 막대), `leftBar`(남은 글자 막대) |
 | 에이전트 아이콘 | `$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)` |
 
-## macOS 우측 하단 플로팅 미니 위젯 (`QuotaRings.app`)
+## 크로스플랫폼 우측 하단 플로팅 위젯 (macOS · Windows · Linux)
 
-VS Code를 닫고 있을 때도 화면 오른쪽 아래에 동심원 3중 링 위젯을 띄워둘 수 있는 초경량(~690 KB) 네이티브 macOS 앱입니다. VS Code 확장과 `~/.cache/ai-usage-bar/*.json` 캐시를 그대로 공유합니다.
+VS Code를 닫고 있을 때도 화면 오른쪽 아래에 동심원 3중 링 또는 슬림 미니 바를 띄워둘 수 있는 데스크톱 앱입니다. [GitHub Releases](https://github.com/ysh-note/ai-usage-bar/releases)에서 **macOS(`.dmg`) · Windows(`.exe`/`.msi`) · Linux(`.AppImage`/`.deb`)** 설치 파일을 바로 받을 수 있습니다.
 
-```sh
-npm run build-desktop
-open desktop/build/QuotaRings.app
-```
-
+- **Tauri v2** 기반 (`desktop-tauri/`) — ~5–8 MB 경량 네이티브 앱, Node.js 미설치 환경에서도 동작, VS Code 확장과 `~/.cache/ai-usage-bar/*.json` 캐시 공유
 - 화면 우측 하단 반투명 글래스 **3중 링 오브** 또는 **슬림 미니 바** 모드 전환 (자유 드래그 + 위치·크기 기억)
 - 클릭 시 리사이즈 가능한 확장 카드로 열리며 **Details / Customize** 탭 지원 (3개 링 슬롯별 도구·구간·색상 편집, `S/M/L` 크기, 투명도, 프리셋, 경고 기준, 핀 고정)
-- macOS 상단 메뉴바 3중 링 아이콘 & 표시/숨기기 토글 포함
+- macOS 메뉴바 / Windows·Linux 시스템 트레이 아이콘 지원
+- macOS 전용 초경량 SwiftUI 빌드(`npm run build-desktop`, ~1.3 MB)도 함께 포함
+
+> **macOS 안내 (무서명 오픈소스 빌드)**: GitHub Releases에서 받은 뒤 최초 실행이 차단되면 터미널에서 `xattr -cr /Applications/QuotaRings.app` 한 줄을 실행하세요.
 
 ## 터미널 확인 & 로컬 빌드
 
