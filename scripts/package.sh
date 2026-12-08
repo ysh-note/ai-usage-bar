@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+name=$(node -p "require('./package.json').name")
 version=$(node -p "require('./package.json').version")
 publisher=$(node -p "require('./package.json').publisher")
 engine=$(node -p "require('./package.json').engines.vscode")
@@ -23,7 +24,7 @@ cat > "$stage/extension.vsixmanifest" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Language="en-US" Id="ai-usage-bar" Version="$version" Publisher="$publisher"/>
+    <Identity Language="en-US" Id="$name" Version="$version" Publisher="$publisher"/>
     <DisplayName>QuotaRings - AI Usage Bar</DisplayName>
     <Description xml:space="preserve">Display Claude, Codex (GPT), and Antigravity (Gemini) usage limits in the VS Code status bar and Activity Bar</Description>
     <Tags>ai,usage,claude,codex,gpt,gemini,antigravity,rate limit,quota,status bar</Tags>
