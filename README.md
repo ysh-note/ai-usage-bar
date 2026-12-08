@@ -77,9 +77,9 @@ npm run build-desktop
 open desktop/build/QuotaRings.app
 ```
 
-- Always-on-top frosted-glass 3-ring orb in the bottom-right (freely draggable, remembers position)
-- Click to expand detailed breakdown card + **Left ⇄ Used** toggle + manual refresh
-- Native macOS Menu Bar icon with quick stats & Show/Hide toggle
+- Always-on-top frosted-glass **3-Ring Orb** or **Mini Bar** floating in the bottom-right (freely draggable, remembers position & size)
+- Click to expand into a resizable card with **Details** and **Customize** tabs (ring slot agent/window/color picker, `S/M/L` size, opacity, presets, warn/danger thresholds, pin open)
+- Native macOS Menu Bar icon with quick stats, style switch, & Show/Hide toggle
 
 ## Development & Publishing
 
