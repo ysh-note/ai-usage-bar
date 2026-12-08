@@ -45,6 +45,41 @@ struct ProviderMetric: Identifiable {
     let notInstalled: Bool
 }
 
+enum OrbSize: String, CaseIterable {
+    case small = "S"
+    case medium = "M"
+    case large = "L"
+
+    var orbDimension: CGFloat {
+        switch self {
+        case .small: return 62
+        case .medium: return 82
+        case .large: return 108
+        }
+    }
+
+    var ringSize: CGFloat {
+        switch self {
+        case .small: return 48
+        case .medium: return 64
+        case .large: return 86
+        }
+    }
+
+    var cornerRadius: CGFloat {
+        switch self {
+        case .small: return 18
+        case .medium: return 24
+        case .large: return 30
+        }
+    }
+
+    var windowSize: NSSize {
+        let d = orbDimension + 16
+        return NSSize(width: d, height: d)
+    }
+}
+
 // MARK: - Formatting Helpers
 
 enum UsageFmt {
@@ -81,12 +116,22 @@ final class UsageStore: ObservableObject {
     @Published var barModeLeft: Bool = UserDefaults.standard.object(forKey: "qr.barModeLeft") as? Bool ?? true {
         didSet { UserDefaults.standard.set(barModeLeft, forKey: "qr.barModeLeft") }
     }
+    @Published var orbSize: OrbSize = OrbSize(rawValue: UserDefaults.standard.string(forKey: "qr.orbSize") ?? "M") ?? .medium {
+        didSet {
+            UserDefaults.standard.set(orbSize.rawValue, forKey: "qr.orbSize")
+            onOrbSizeChanged?(orbSize)
+        }
+    }
+    @Published var isPinned: Bool = UserDefaults.standard.object(forKey: "qr.isPinned") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(isPinned, forKey: "qr.isPinned") }
+    }
     @Published var isExpanded: Bool = false
     @Published var isRefreshing: Bool = false
     @Published var isHovered: Bool = false
     @Published var now: Date = Date()
 
     var onToggleExpand: ((Bool) -> Void)?
+    var onOrbSizeChanged: ((OrbSize) -> Void)?
     var onStateChanged: (() -> Void)?
 
     private let cacheDir: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -95,6 +140,7 @@ final class UsageStore: ObservableObject {
     private var watcher: DispatchSourceFileSystemObject?
     private var tickTimer: Timer?
     private var bgRefreshTimer: Timer?
+    private var lastToggleAt: Date = .distantPast
 
     init() {
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
@@ -178,11 +224,13 @@ final class UsageStore: ObservableObject {
         return barModeLeft ? w.left : max(0, min(100, w.used))
     }
 
-    func setExpanded(_ expanded: Bool) {
+    func setExpanded(_ expanded: Bool, force: Bool = false) {
         guard isExpanded != expanded else { return }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-            isExpanded = expanded
-        }
+        let now = Date()
+        if !force && now.timeIntervalSince(lastToggleAt) < 0.2 { return }
+        lastToggleAt = now
+        isHovered = false
+        isExpanded = expanded
         onToggleExpand?(expanded)
     }
 
@@ -197,7 +245,6 @@ final class UsageStore: ObservableObject {
             return
         }
 
-        // force 가 아니면 최근 50초 안에 갱신된 경우 중복 조회를 피한다.
         if !force {
             let nowMs = Date().timeIntervalSince1970 * 1000.0
             let recent = ["codex", "agy"].allSatisfy { src in
@@ -332,7 +379,7 @@ struct ConcentricRingsView: View {
 
             if let text = centerText {
                 Text(text)
-                    .font(.system(size: max(9, 11 * scale), weight: .bold, design: .rounded))
+                    .font(.system(size: max(8.5, 11 * scale), weight: .bold, design: .rounded))
                     .foregroundColor(.white.opacity(0.95))
             } else if showSparkle {
                 SparkleShape()
@@ -358,7 +405,7 @@ struct ConcentricRingsView: View {
                     )
                     .rotationEffect(.degrees(-90))
                     .frame(width: radius * 2, height: radius * 2)
-                    .animation(.easeOut(duration: 0.4), value: frac)
+                    .animation(.easeOut(duration: 0.35), value: frac)
             }
         }
     }
@@ -380,12 +427,70 @@ struct SparkleShape: Shape {
     }
 }
 
+// MARK: - Drag Handle Helper for Expanded Header
+
+struct WindowDragHandle: NSViewRepresentable {
+    var onDoubleClick: () -> Void
+    var onDragFinished: () -> Void
+
+    func makeNSView(context: Context) -> HeaderDragNSView {
+        let v = HeaderDragNSView()
+        v.onDoubleClick = onDoubleClick
+        v.onDragFinished = onDragFinished
+        return v
+    }
+
+    func updateNSView(_ nsView: HeaderDragNSView, context: Context) {
+        nsView.onDoubleClick = onDoubleClick
+        nsView.onDragFinished = onDragFinished
+    }
+
+    final class HeaderDragNSView: NSView {
+        var onDoubleClick: (() -> Void)?
+        var onDragFinished: (() -> Void)?
+        private var startMouse: NSPoint?
+        private var startOrigin: NSPoint?
+        private var dragged = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                onDoubleClick?()
+                return
+            }
+            startMouse = NSEvent.mouseLocation
+            startOrigin = window?.frame.origin
+            dragged = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let s = startMouse, let o = startOrigin, let w = window else { return }
+            let cur = NSEvent.mouseLocation
+            let dx = cur.x - s.x
+            let dy = cur.y - s.y
+            if hypot(dx, dy) > 3 {
+                dragged = true
+                w.setFrameOrigin(NSPoint(x: o.x + dx, y: o.y + dy))
+            }
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if dragged { onDragFinished?() }
+            startMouse = nil
+            startOrigin = nil
+            dragged = false
+        }
+    }
+}
+
 // MARK: - Main Floating Widget View
 
 struct FloatingWidgetView: View {
     @ObservedObject var store: UsageStore
     var onQuit: () -> Void
     var onHide: () -> Void
+    var onHeaderDragged: () -> Void
 
     var body: some View {
         Group {
@@ -411,14 +516,17 @@ struct FloatingWidgetView: View {
             ? "\(Int(round(store.barModeLeft ? (activePcts.min() ?? 0) : (activePcts.max() ?? 0))))%"
             : nil
 
+        let dim = store.orbSize.orbDimension
+        let radius = store.orbSize.cornerRadius
+
         return ZStack {
-            VisualEffectGlass(material: .hudWindow, cornerRadius: 24)
-            RoundedRectangle(cornerRadius: 24)
+            VisualEffectGlass(material: .hudWindow, cornerRadius: radius)
+            RoundedRectangle(cornerRadius: radius)
                 .fill(Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.62))
-            RoundedRectangle(cornerRadius: 24)
+            RoundedRectangle(cornerRadius: radius)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(store.isHovered ? 0.34 : 0.20), Color.white.opacity(0.06)],
+                        colors: [Color.white.opacity(store.isHovered ? 0.36 : 0.20), Color.white.opacity(0.06)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
@@ -432,15 +540,15 @@ struct FloatingWidgetView: View {
                 claudeHas: cWin != nil,
                 codexHas: gWin != nil,
                 geminiHas: mWin != nil,
-                size: 64,
+                size: store.orbSize.ringSize,
                 showSparkle: hoverBadge == nil,
                 centerText: hoverBadge
             )
         }
-        .frame(width: 82, height: 82)
-        .shadow(color: .black.opacity(0.38), radius: 12, x: 0, y: 6)
+        .frame(width: dim, height: dim)
+        .shadow(color: .black.opacity(0.38), radius: 10, x: 0, y: 5)
         .scaleEffect(store.isHovered ? 1.03 : 1.0)
-        .animation(.easeOut(duration: 0.16), value: store.isHovered)
+        .animation(.easeOut(duration: 0.14), value: store.isHovered)
         .onHover { store.isHovered = $0 }
         .padding(8)
     }
@@ -454,30 +562,56 @@ struct FloatingWidgetView: View {
         return ZStack {
             VisualEffectGlass(material: .hudWindow, cornerRadius: 18)
             RoundedRectangle(cornerRadius: 18)
-                .fill(Color(red: 0.09, green: 0.11, blue: 0.16).opacity(0.76))
+                .fill(Color(red: 0.09, green: 0.11, blue: 0.16).opacity(0.80))
             RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
 
-            VStack(spacing: 10) {
-                // Header
+            VStack(spacing: 9) {
+                // Draggable Header (double-click to collapse)
                 HStack(spacing: 6) {
-                    Text("QuotaRings")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
-                    Spacer()
+                    ZStack(alignment: .leading) {
+                        WindowDragHandle(
+                            onDoubleClick: { store.setExpanded(false, force: true) },
+                            onDragFinished: onHeaderDragged
+                        )
+                        HStack(spacing: 5) {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.white.opacity(0.4))
+                            Text("QuotaRings")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(.white)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                    .frame(height: 24)
+
                     Button(action: { store.barModeLeft.toggle() }) {
                         Text(store.barModeLeft ? "Left ⇄" : "Used ⇄")
                             .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.10))
+                            .background(Color.white.opacity(0.11))
                             .cornerRadius(6)
                     }
                     .buttonStyle(.plain)
 
+                    Button(action: { store.isPinned.toggle() }) {
+                        Image(systemName: store.isPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(store.isPinned ? Color(red: 0.35, green: 0.68, blue: 1.0) : .white.opacity(0.65))
+                            .padding(5)
+                            .background(Color.white.opacity(store.isPinned ? 0.18 : 0.10))
+                            .cornerRadius(6)
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.isPinned ? "Pinned (won't auto-collapse)" : "Pin open")
+
                     Button(action: { store.refreshNow(force: true) }) {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.white)
                             .rotationEffect(.degrees(store.isRefreshing ? 360 : 0))
                             .animation(store.isRefreshing ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: store.isRefreshing)
                             .padding(5)
@@ -487,12 +621,13 @@ struct FloatingWidgetView: View {
                     .buttonStyle(.plain)
                     .disabled(store.isRefreshing)
 
-                    Button(action: { store.setExpanded(false) }) {
-                        Image(systemName: "chevron.down.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundColor(.white.opacity(0.65))
+                    Button(action: { store.setExpanded(false, force: true) }) {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundColor(.white.opacity(0.75))
                     }
                     .buttonStyle(.plain)
+                    .help("Collapse back to floating ring (Esc)")
                 }
 
                 // Hero 3-ring + quick legend
@@ -504,13 +639,13 @@ struct FloatingWidgetView: View {
                         claudeHas: cWin != nil,
                         codexHas: gWin != nil,
                         geminiHas: mWin != nil,
-                        size: 76
+                        size: 74
                     )
 
                     VStack(alignment: .leading, spacing: 6) {
-                        heroRow("Claude", win: cWin, color: Color(red: 0.96, green: 0.62, blue: 0.07), nowMs: nowMs)
-                        heroRow("GPT", win: gWin, color: Color(red: 0.06, green: 0.73, blue: 0.51), nowMs: nowMs)
-                        heroRow("Gemini", win: mWin, color: Color(red: 0.65, green: 0.55, blue: 0.98), nowMs: nowMs)
+                        heroRow("Claude", win: cWin, color: Color(red: 0.96, green: 0.62, blue: 0.07))
+                        heroRow("GPT", win: gWin, color: Color(red: 0.06, green: 0.73, blue: 0.51))
+                        heroRow("Gemini", win: mWin, color: Color(red: 0.65, green: 0.55, blue: 0.98))
                     }
                     Spacer(minLength: 0)
                 }
@@ -518,7 +653,7 @@ struct FloatingWidgetView: View {
                 .background(Color.white.opacity(0.05))
                 .cornerRadius(12)
 
-                // Detailed rows per provider
+                // Detailed rows per provider (dynamically fills resized height)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 7) {
                         ForEach(store.providers.filter { !$0.windows.isEmpty || !$0.notInstalled }) { p in
@@ -526,17 +661,40 @@ struct FloatingWidgetView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 196)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Footer
-                HStack {
+                // Footer: Orb size selector (S/M/L) + Hide + Quit
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        ForEach(OrbSize.allCases, id: \.self) { sz in
+                            Button(action: { store.orbSize = sz }) {
+                                Text(sz.rawValue)
+                                    .font(.system(size: 10, weight: store.orbSize == sz ? .bold : .medium))
+                                    .foregroundColor(store.orbSize == sz ? .white : .white.opacity(0.55))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(store.orbSize == sz ? Color.white.opacity(0.20) : Color.clear)
+                                    .cornerRadius(4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2)
+                    .background(Color.white.opacity(0.07))
+                    .cornerRadius(6)
+                    .help("Floating ring orb size")
+
+                    Spacer()
+
                     Button(action: onHide) {
-                        Text("Hide Widget")
+                        Text("Hide")
                             .font(.system(size: 10.5))
                             .foregroundColor(.white.opacity(0.6))
                     }
                     .buttonStyle(.plain)
-                    Spacer()
+
+                    Text("·").foregroundColor(.white.opacity(0.3))
+
                     Button(action: onQuit) {
                         Text("Quit")
                             .font(.system(size: 10.5))
@@ -547,12 +705,12 @@ struct FloatingWidgetView: View {
             }
             .padding(12)
         }
-        .frame(width: 292, height: 378)
-        .shadow(color: .black.opacity(0.45), radius: 18, x: 0, y: 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .shadow(color: .black.opacity(0.45), radius: 16, x: 0, y: 7)
         .padding(8)
     }
 
-    private func heroRow(_ label: String, win: WindowMetric?, color: Color, nowMs: Double) -> some View {
+    private func heroRow(_ label: String, win: WindowMetric?, color: Color) -> some View {
         let pct = store.displayPct(for: win)
         let wTag = win.map { $0.name == "weekly" ? "W" : $0.name } ?? ""
         let reset = win?.resetsAt.map { UsageFmt.at($0, now: store.now) } ?? ""
@@ -640,7 +798,7 @@ struct FloatingWidgetView: View {
     }
 }
 
-// MARK: - Draggable Floating NSPanel (Click vs Drag)
+// MARK: - Draggable Floating NSPanel (First-Click Works + Drag + Native Resize)
 
 final class DraggableHostingView<Content: View>: NSHostingView<Content> {
     var onClick: (() -> Void)?
@@ -650,6 +808,9 @@ final class DraggableHostingView<Content: View>: NSHostingView<Content> {
     private var downLocation: NSPoint?
     private var initialOrigin: NSPoint?
     private var didDrag = false
+
+    // 중요: nonactivatingPanel 안의 SwiftUI 버튼이 첫 클릭에 바로 동작하도록 허용
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
         if !dragEnabled() {
@@ -692,27 +853,63 @@ final class DraggableHostingView<Content: View>: NSHostingView<Content> {
 }
 
 final class FloatingPanel: NSPanel {
+    var onEscape: (() -> Void)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { // ESC
+            onEscape?()
+            return
+        }
+        super.keyDown(with: event)
+    }
 }
 
-// MARK: - AppDelegate (Floating Panel + Menu Bar Status Item)
+// MARK: - AppDelegate (Floating Panel + Menu Bar + Outside Click Monitor)
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = UsageStore()
     private var panel: FloatingPanel!
     private var statusItem: NSStatusItem!
-    private let compactSize = NSSize(width: 98, height: 98)
-    private let expandedSize = NSSize(width: 308, height: 394)
     private var widgetVisible = true
+    private var outsideClickMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var isProgrammaticResize = false
+
+    private var compactSize: NSSize { store.orbSize.windowSize }
+
+    private var savedExpandedSize: NSSize {
+        let w = UserDefaults.standard.double(forKey: "qr.expW")
+        let h = UserDefaults.standard.double(forKey: "qr.expH")
+        return NSSize(
+            width: w >= 280 && w <= 560 ? w : 312,
+            height: h >= 300 && h <= 720 ? h : 404
+        )
+    }
+
+    private func saveExpandedSize(_ sz: NSSize) {
+        UserDefaults.standard.set(Double(sz.width), forKey: "qr.expW")
+        UserDefaults.standard.set(Double(sz.height), forKey: "qr.expH")
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         setupFloatingPanel()
         setupMenuBar()
+        setupEventMonitors()
+
         store.onToggleExpand = { [weak self] expanded in
-            self?.resizePanel(expanded: expanded)
+            self?.applyPanelMode(expanded: expanded)
+        }
+        store.onOrbSizeChanged = { [weak self] _ in
+            guard let self else { return }
+            if !self.store.isExpanded {
+                self.applyCompactSizeKeepingAnchor()
+            }
+            self.rebuildMenu()
         }
         store.onStateChanged = { [weak self] in
             self?.rebuildMenu()
@@ -728,17 +925,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
+        panel.delegate = self
         panel.level = .floating
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
+        panel.onEscape = { [weak self] in
+            self?.store.setExpanded(false, force: true)
+        }
 
         let rootView = FloatingWidgetView(
             store: store,
             onQuit: { NSApp.terminate(nil) },
-            onHide: { [weak self] in self?.setWidgetVisible(false) }
+            onHide: { [weak self] in self?.setWidgetVisible(false) },
+            onHeaderDragged: { [weak self] in self?.saveAnchorFromCurrentFrame() }
         )
         let host = DraggableHostingView(rootView: rootView)
         host.dragEnabled = { [weak self] in !(self?.store.isExpanded ?? false) }
@@ -748,20 +950,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.orderFrontRegardless()
     }
 
-    private func resizePanel(expanded: Bool) {
+    private func setupEventMonitors() {
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.store.isExpanded, !self.store.isPinned else { return }
+                let mouse = NSEvent.mouseLocation
+                if !self.panel.frame.contains(mouse) {
+                    self.store.setExpanded(false, force: true)
+                }
+            }
+        }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53, let self, self.store.isExpanded {
+                self.store.setExpanded(false, force: true)
+                return nil
+            }
+            return event
+        }
+    }
+
+    // 사용자가 확장 카드 테두리를 드래그해 크기 조절하면 기억한다.
+    func windowDidResize(_ notification: Notification) {
+        guard !isProgrammaticResize, store.isExpanded else { return }
+        saveExpandedSize(panel.frame.size)
+        saveAnchorFromCurrentFrame()
+    }
+
+    private func saveAnchorFromCurrentFrame() {
+        let f = panel.frame
+        let cSz = compactSize
+        let orbOrigin = NSPoint(x: f.maxX - cSz.width, y: f.minY)
+        saveOrigin(orbOrigin)
+    }
+
+    private func applyCompactSizeKeepingAnchor() {
+        let old = panel.frame
+        let newSz = compactSize
+        var newX = old.maxX - newSz.width
+        var newY = old.minY
+        if let vf = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            newX = max(vf.minX + 8, min(newX, vf.maxX - newSz.width - 8))
+            newY = max(vf.minY + 8, min(newY, vf.maxY - newSz.height - 8))
+        }
+        isProgrammaticResize = true
+        panel.minSize = newSz
+        panel.maxSize = newSz
+        panel.setFrame(NSRect(origin: NSPoint(x: newX, y: newY), size: newSz), display: true, animate: true)
+        saveOrigin(NSPoint(x: newX, y: newY))
+        isProgrammaticResize = false
+    }
+
+    private func applyPanelMode(expanded: Bool) {
         guard let panel = panel else { return }
         let oldFrame = panel.frame
-        let newSize = expanded ? expandedSize : compactSize
-        // 우측 하단 기준점을 유지하며 위·왼쪽으로 펼쳐지도록 계산
+        let newSize = expanded ? savedExpandedSize : compactSize
         var newX = oldFrame.maxX - newSize.width
         var newY = oldFrame.minY
-        if let screen = panel.screen ?? NSScreen.main {
-            let vf = screen.visibleFrame
+        if let vf = (panel.screen ?? NSScreen.main)?.visibleFrame {
             newX = max(vf.minX + 8, min(newX, vf.maxX - newSize.width - 8))
             newY = max(vf.minY + 8, min(newY, vf.maxY - newSize.height - 8))
         }
+
+        isProgrammaticResize = true
+        if expanded {
+            panel.styleMask = [.borderless, .nonactivatingPanel, .resizable]
+            panel.minSize = NSSize(width: 280, height: 300)
+            panel.maxSize = NSSize(width: 560, height: 720)
+        } else {
+            panel.styleMask = [.borderless, .nonactivatingPanel]
+            panel.minSize = newSize
+            panel.maxSize = newSize
+        }
         let target = NSRect(origin: NSPoint(x: newX, y: newY), size: newSize)
         panel.setFrame(target, display: true, animate: true)
+        if !expanded { saveOrigin(target.origin) }
+        isProgrammaticResize = false
     }
 
     private func defaultBottomRightOrigin() -> NSPoint {
@@ -790,7 +1053,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if visible {
             panel.orderFrontRegardless()
         } else {
-            store.setExpanded(false)
+            store.setExpanded(false, force: true)
             panel.orderOut(nil)
         }
         rebuildMenu()
@@ -859,11 +1122,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleItem.target = self
         menu.addItem(toggleItem)
 
+        let collapseItem = NSMenuItem(title: store.isExpanded ? "Collapse to Ring Orb" : "Expand Details Card", action: #selector(menuToggleExpand), keyEquivalent: "")
+        collapseItem.target = self
+        menu.addItem(collapseItem)
+
+        // Orb Size Submenu
+        let sizeMenu = NSMenu()
+        for sz in OrbSize.allCases {
+            let label = sz == .small ? "Small (62px)" : sz == .medium ? "Medium (82px)" : "Large (108px)"
+            let si = NSMenuItem(title: label, action: #selector(menuSetOrbSize(_:)), keyEquivalent: "")
+            si.target = self
+            si.representedObject = sz.rawValue
+            si.state = store.orbSize == sz ? .on : .off
+            sizeMenu.addItem(si)
+        }
+        let sizeParent = NSMenuItem(title: "Ring Orb Size", action: nil, keyEquivalent: "")
+        sizeParent.submenu = sizeMenu
+        menu.addItem(sizeParent)
+
         let modeItem = NSMenuItem(title: store.barModeLeft ? "Switch to Used %" : "Switch to Remaining %", action: #selector(menuToggleMode), keyEquivalent: "")
         modeItem.target = self
         menu.addItem(modeItem)
 
-        let resetPosItem = NSMenuItem(title: "Reset Position (Bottom-Right)", action: #selector(menuResetPosition), keyEquivalent: "")
+        let resetPosItem = NSMenuItem(title: "Reset Position & Size", action: #selector(menuResetPosition), keyEquivalent: "")
         resetPosItem.target = self
         menu.addItem(resetPosItem)
 
@@ -882,11 +1163,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func menuExpandWidget() {
         setWidgetVisible(true)
-        store.setExpanded(true)
+        store.setExpanded(true, force: true)
+    }
+
+    @objc private func menuToggleExpand() {
+        if !widgetVisible { setWidgetVisible(true) }
+        store.setExpanded(!store.isExpanded, force: true)
+        rebuildMenu()
     }
 
     @objc private func menuToggleWidget() {
         setWidgetVisible(!widgetVisible)
+    }
+
+    @objc private func menuSetOrbSize(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let sz = OrbSize(rawValue: raw) {
+            store.orbSize = sz
+        }
     }
 
     @objc private func menuToggleMode() {
@@ -895,10 +1188,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuResetPosition() {
-        store.setExpanded(false)
+        UserDefaults.standard.removeObject(forKey: "qr.expW")
+        UserDefaults.standard.removeObject(forKey: "qr.expH")
+        store.orbSize = .medium
+        store.setExpanded(false, force: true)
         let pt = defaultBottomRightOrigin()
         saveOrigin(pt)
+        isProgrammaticResize = true
         panel.setFrame(NSRect(origin: pt, size: compactSize), display: true, animate: true)
+        isProgrammaticResize = false
         setWidgetVisible(true)
     }
 
