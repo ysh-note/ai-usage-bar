@@ -1,0 +1,79 @@
+# AI Usage Bar
+
+Track your **Claude Code**, **Codex (GPT)**, and **Antigravity (Gemini & 3P)** rate limits directly in the VS Code status bar and Activity Bar — with custom rounded pill gauges, agent icons, and switchable profiles.
+
+> **Zero dependencies · Zero telemetry · Reads no login tokens or browser cookies.**
+> Pure JavaScript using only each CLI's own local session or status-line hook.
+
+[한국어 문서 (README.ko.md)](./README.ko.md)
+
+## Features
+
+- **Custom Status Bar Pill Bars & Agent Icons**: Built-in COLR TrueType icon font with 0–100% rounded progress bars (`pill` for Used, `leftPill` for Remaining) and monochrome glyphs for each agent (`$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)`).
+- **Activity Bar Panel**:
+  - **Details View**: Usage meters for every window (`5h`, `weekly`), remaining %, reset countdown & exact reset timestamp, plan/group badges, per-provider refresh, and 1-click **Used ⇄ Remaining** bar toggle.
+  - **Visual Status Bar Editor**: Live status bar preview with real usage values, item add/duplicate/reorder/delete, color picker & preset swatches, 1-click token & icon insertion, and 1-click **Invert Used ⇄ Left**.
+- **Switchable Profiles**: 12 built-in presets (Remaining Bars, Icon Compact, 5h + Weekly, Text Countdown, etc.) plus unlimited custom profiles saved in User Settings, switchable from the sidebar or Command Palette (`AI Usage: Switch Status Bar Profile`).
+- **1-Click Claude Code Hook Setup**: Automatically installs a version-stable hook under `~/.cache/ai-usage-bar/hook/` and safely connects `~/.claude/settings.json` (with automatic backup if a custom `statusLine` already exists).
+- **Multi-Window & Quiet by Design**: Multiple VS Code windows share `~/.cache/ai-usage-bar/*.json` so polling never duplicates. Providers omitted from your status bar templates are not polled, and missing optional CLIs appear calmly as *Not installed*.
+- **Bilingual**: Automatically adapts to English or Korean (`vscode.env.language`).
+
+## Data Sources
+
+| Provider | Source | Update Timing |
+|:--|:--|:--|
+| **Claude** | Claude Code `statusLine` hook (`claude-statusline.js`) | Every Claude Code response |
+| **Codex (GPT)** | `codex app-server` (`account/rateLimits/read`) | Every `aiUsage.refreshSeconds` |
+| **Antigravity (Gemini / 3P)** | `agy --log-file <null> usage --json` | Every `aiUsage.refreshSeconds` |
+
+### Setting up Claude Code
+Open the **AI Usage Bar** icon in the Activity Bar and click **Connect Claude Hook** (or run `AI Usage: Connect Claude Code StatusLine Hook` from the Command Palette). Usage will populate automatically after your next Claude Code response.
+
+## Customizing the Status Bar
+
+Use the **Status Bar** tab in the Activity Bar panel for live visual editing, or edit `aiUsage.items` in `settings.json`:
+
+```jsonc
+"aiUsage.items": [
+  { "text": "$(aiusage-claude) Claude(Week) {claude.weekly.leftPill} {claude.weekly.left}%({claude.weekly.resetAt})", "color": "#d98e1f" },
+  { "text": "$(aiusage-codex) GPT(5h) {codex.5h.leftPill} {codex.5h.left}%", "color": "#10b981" },
+  { "text": "$(aiusage-gemini) Gemini(5h) {gemini.5h.leftPill} {gemini.5h.left}%", "color": "#a78bfa" }
+]
+```
+
+### Template Tokens `{provider.window.field}`
+
+| Part | Values |
+|:--|:--|
+| `provider` | `claude`, `codex`, `gemini`, `agy3p` |
+| `window` | `5h`, `weekly` |
+| `field` | `pill` (used rounded bar), `leftPill` (remaining rounded bar), `used` (used %), `left` (remaining %), `reset` (countdown, e.g. `2h 13m`), `resetAt` (clock time, e.g. `15:00` or `12/13 09:00`), `bar` (`▰▰▱▱▱`), `leftBar` (remaining text bar) |
+| Agent icons | `$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)` |
+
+## Key Settings
+
+- `aiUsage.items`: Status bar cells (`string` or `{ text, color }`)
+- `aiUsage.barMode`: `used` (0% → 100%) or `left` (100% → 0%) for tooltips and Details panel
+- `aiUsage.tooltip`: `bars` (SVG chart) or `table` (Markdown table)
+- `aiUsage.warnAt` / `aiUsage.dangerAt` / `aiUsage.highlight`: Threshold highlighting (`background`, `text`, `off`)
+- `aiUsage.clickAction`: `refresh`, `openPanel`, or `switchProfile`
+- `aiUsage.alignment` / `aiUsage.priority` / `aiUsage.refreshSeconds`
+- `aiUsage.codexPath` / `aiUsage.agyPath`: Optional manual CLI paths
+
+## Development & Publishing
+
+```sh
+npm test              # Run unit & extension tests
+npm run build-font    # Rebuild assets/usage-bars.ttf & icons
+npm run build-icon    # Rebuild assets/icon.png
+npm run package       # Build ai-usage-bar.vsix (zero external deps)
+npm run install-ext   # Install locally into VS Code
+```
+
+To publish to VS Code Marketplace or Open VSX:
+1. Set your `publisher` ID and `repository` URL in `package.json`.
+2. Run `npx @vscode/vsce publish` (VS Code Marketplace) and/or `npx ovsx publish` (Open VSX for Cursor / Antigravity IDE).
+
+---
+
+*Unofficial community extension. Not affiliated with Anthropic, OpenAI, or Google.*

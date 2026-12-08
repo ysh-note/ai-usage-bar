@@ -1,0 +1,6 @@
+test/**
+scripts/**
+*.vsix
+.vscodeignore
+.gitignore
+.DS_Store

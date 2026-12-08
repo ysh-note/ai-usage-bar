@@ -1,0 +1,1091 @@
+{
+  "name": "ai-usage-bar",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "1.0.0",
+  "publisher": "ys-dev",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ysh-note/ai-usage-bar.git"
+  },
+  "homepage": "https://github.com/ysh-note/ai-usage-bar#readme",
+  "bugs": {
+    "url": "https://github.com/ysh-note/ai-usage-bar/issues"
+  },
+  "icon": "assets/icon.png",
+  "galleryBanner": {
+    "color": "#1c202c",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other",
+    "Visualization"
+  ],
+  "keywords": [
+    "ai",
+    "usage",
+    "claude",
+    "claude code",
+    "codex",
+    "gpt",
+    "gemini",
+    "antigravity",
+    "rate limit",
+    "quota",
+    "status bar"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "aiUsageBar",
+          "title": "AI Usage Bar",
+          "icon": "assets/activity-rings.svg"
+        }
+      ]
+    },
+    "views": {
+      "aiUsageBar": [
+        {
+          "type": "webview",
+          "id": "aiUsage.panel",
+          "name": "%view.panel.name%"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "aiUsage.refreshAll",
+          "when": "view == aiUsage.panel",
+          "group": "navigation@1"
+        },
+        {
+          "command": "aiUsage.switchProfile",
+          "when": "view == aiUsage.panel",
+          "group": "navigation@2"
+        },
+        {
+          "command": "aiUsage.openSettings",
+          "when": "view == aiUsage.panel",
+          "group": "navigation@3"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "aiUsage.refresh",
+        "title": "%cmd.refresh%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "aiUsage.refreshAll",
+        "title": "%cmd.refreshAll%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "aiUsage.openPanel",
+        "title": "%cmd.openPanel%",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "aiUsage.switchProfile",
+        "title": "%cmd.switchProfile%",
+        "icon": "$(layers)"
+      },
+      {
+        "command": "aiUsage.setupClaude",
+        "title": "%cmd.setupClaude%",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "aiUsage.openSettings",
+        "title": "%cmd.openSettings%",
+        "icon": "$(gear)"
+      }
+    ],
+    "configuration": {
+      "title": "AI Usage Bar",
+      "properties": {
+        "aiUsage.items": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "표시할 템플릿"
+                  },
+                  "color": {
+                    "type": "string",
+                    "description": "글자와 막대 채움 색. 예: #4f9cf9"
+                  }
+                }
+              }
+            ]
+          },
+          "default": [
+            {
+              "text": "Claude {claude.5h.pill} {claude.5h.used}%",
+              "color": "#4f9cf9"
+            },
+            {
+              "text": "{claude.weekly.pill} {claude.weekly.used}%",
+              "color": "#d98e1f"
+            },
+            {
+              "text": "GPT {codex.5h.pill} {codex.5h.used}%",
+              "color": "#4f9cf9"
+            },
+            {
+              "text": "{codex.weekly.pill} {codex.weekly.used}%",
+              "color": "#d98e1f"
+            },
+            {
+              "text": "Gemini {gemini.5h.pill} {gemini.5h.used}%",
+              "color": "#4f9cf9"
+            },
+            {
+              "text": "{gemini.weekly.pill} {gemini.weekly.used}%",
+              "color": "#d98e1f"
+            }
+          ],
+          "markdownDescription": "%cfg.items.desc%"
+        },
+        "aiUsage.tooltip": {
+          "type": "string",
+          "enum": [
+            "bars",
+            "table"
+          ],
+          "enumDescriptions": [
+            "%cfg.tooltip.bars%",
+            "%cfg.tooltip.table%"
+          ],
+          "default": "bars",
+          "description": "%cfg.tooltip.desc%"
+        },
+        "aiUsage.barMode": {
+          "type": "string",
+          "enum": [
+            "used",
+            "left"
+          ],
+          "enumDescriptions": [
+            "%cfg.barMode.used%",
+            "%cfg.barMode.left%"
+          ],
+          "default": "used",
+          "description": "%cfg.barMode.desc%"
+        },
+        "aiUsage.barColors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {
+            "5h": "#4f9cf9",
+            "weekly": "#d98e1f"
+          },
+          "description": "%cfg.barColors.desc%"
+        },
+        "aiUsage.refreshSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 15,
+          "description": "%cfg.refreshSeconds.desc%"
+        },
+        "aiUsage.warnAt": {
+          "type": "number",
+          "default": 70,
+          "description": "%cfg.warnAt.desc%"
+        },
+        "aiUsage.dangerAt": {
+          "type": "number",
+          "default": 90,
+          "description": "%cfg.dangerAt.desc%"
+        },
+        "aiUsage.highlight": {
+          "type": "string",
+          "enum": [
+            "background",
+            "text",
+            "off"
+          ],
+          "enumDescriptions": [
+            "%cfg.highlight.background%",
+            "%cfg.highlight.text%",
+            "%cfg.highlight.off%"
+          ],
+          "default": "background",
+          "description": "%cfg.highlight.desc%"
+        },
+        "aiUsage.alignment": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "default": "left",
+          "description": "%cfg.alignment.desc%"
+        },
+        "aiUsage.priority": {
+          "type": "number",
+          "default": -100,
+          "description": "%cfg.priority.desc%"
+        },
+        "aiUsage.codexPath": {
+          "type": "string",
+          "default": "",
+          "description": "%cfg.codexPath.desc%"
+        },
+        "aiUsage.agyPath": {
+          "type": "string",
+          "default": "",
+          "description": "%cfg.agyPath.desc%"
+        },
+        "aiUsage.clickAction": {
+          "type": "string",
+          "enum": [
+            "refresh",
+            "openPanel",
+            "switchProfile"
+          ],
+          "enumDescriptions": [
+            "%cfg.clickAction.refresh%",
+            "%cfg.clickAction.openPanel%",
+            "%cfg.clickAction.switchProfile%"
+          ],
+          "default": "refresh",
+          "description": "%cfg.clickAction.desc%"
+        },
+        "aiUsage.activeProfile": {
+          "type": "string",
+          "default": "",
+          "description": "%cfg.activeProfile.desc%"
+        },
+        "aiUsage.profiles": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "name",
+              "items"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array"
+              },
+              "alignment": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "right"
+                ]
+              },
+              "highlight": {
+                "type": "string",
+                "enum": [
+                  "background",
+                  "text",
+                  "off"
+                ]
+              },
+              "warnAt": {
+                "type": "number"
+              },
+              "dangerAt": {
+                "type": "number"
+              },
+              "tooltip": {
+                "type": "string",
+                "enum": [
+                  "bars",
+                  "table"
+                ]
+              },
+              "barMode": {
+                "type": "string",
+                "enum": [
+                  "used",
+                  "left"
+                ]
+              }
+            }
+          },
+          "description": "%cfg.profiles.desc%"
+        }
+      }
+    },
+    "icons": {
+      "aiusage-pill-0": {
+        "description": "사용량 막대 0%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e000"
+        }
+      },
+      "aiusage-pill-1": {
+        "description": "사용량 막대 1%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e001"
+        }
+      },
+      "aiusage-pill-2": {
+        "description": "사용량 막대 2%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e002"
+        }
+      },
+      "aiusage-pill-3": {
+        "description": "사용량 막대 3%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e003"
+        }
+      },
+      "aiusage-pill-4": {
+        "description": "사용량 막대 4%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e004"
+        }
+      },
+      "aiusage-pill-5": {
+        "description": "사용량 막대 5%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e005"
+        }
+      },
+      "aiusage-pill-6": {
+        "description": "사용량 막대 6%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e006"
+        }
+      },
+      "aiusage-pill-7": {
+        "description": "사용량 막대 7%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e007"
+        }
+      },
+      "aiusage-pill-8": {
+        "description": "사용량 막대 8%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e008"
+        }
+      },
+      "aiusage-pill-9": {
+        "description": "사용량 막대 9%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e009"
+        }
+      },
+      "aiusage-pill-10": {
+        "description": "사용량 막대 10%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e00a"
+        }
+      },
+      "aiusage-pill-11": {
+        "description": "사용량 막대 11%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e00b"
+        }
+      },
+      "aiusage-pill-12": {
+        "description": "사용량 막대 12%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e00c"
+        }
+      },
+      "aiusage-pill-13": {
+        "description": "사용량 막대 13%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e00d"
+        }
+      },
+      "aiusage-pill-14": {
+        "description": "사용량 막대 14%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e00e"
+        }
+      },
+      "aiusage-pill-15": {
+        "description": "사용량 막대 15%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e00f"
+        }
+      },
+      "aiusage-pill-16": {
+        "description": "사용량 막대 16%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e010"
+        }
+      },
+      "aiusage-pill-17": {
+        "description": "사용량 막대 17%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e011"
+        }
+      },
+      "aiusage-pill-18": {
+        "description": "사용량 막대 18%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e012"
+        }
+      },
+      "aiusage-pill-19": {
+        "description": "사용량 막대 19%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e013"
+        }
+      },
+      "aiusage-pill-20": {
+        "description": "사용량 막대 20%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e014"
+        }
+      },
+      "aiusage-pill-21": {
+        "description": "사용량 막대 21%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e015"
+        }
+      },
+      "aiusage-pill-22": {
+        "description": "사용량 막대 22%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e016"
+        }
+      },
+      "aiusage-pill-23": {
+        "description": "사용량 막대 23%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e017"
+        }
+      },
+      "aiusage-pill-24": {
+        "description": "사용량 막대 24%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e018"
+        }
+      },
+      "aiusage-pill-25": {
+        "description": "사용량 막대 25%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e019"
+        }
+      },
+      "aiusage-pill-26": {
+        "description": "사용량 막대 26%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e01a"
+        }
+      },
+      "aiusage-pill-27": {
+        "description": "사용량 막대 27%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e01b"
+        }
+      },
+      "aiusage-pill-28": {
+        "description": "사용량 막대 28%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e01c"
+        }
+      },
+      "aiusage-pill-29": {
+        "description": "사용량 막대 29%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e01d"
+        }
+      },
+      "aiusage-pill-30": {
+        "description": "사용량 막대 30%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e01e"
+        }
+      },
+      "aiusage-pill-31": {
+        "description": "사용량 막대 31%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e01f"
+        }
+      },
+      "aiusage-pill-32": {
+        "description": "사용량 막대 32%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e020"
+        }
+      },
+      "aiusage-pill-33": {
+        "description": "사용량 막대 33%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e021"
+        }
+      },
+      "aiusage-pill-34": {
+        "description": "사용량 막대 34%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e022"
+        }
+      },
+      "aiusage-pill-35": {
+        "description": "사용량 막대 35%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e023"
+        }
+      },
+      "aiusage-pill-36": {
+        "description": "사용량 막대 36%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e024"
+        }
+      },
+      "aiusage-pill-37": {
+        "description": "사용량 막대 37%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e025"
+        }
+      },
+      "aiusage-pill-38": {
+        "description": "사용량 막대 38%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e026"
+        }
+      },
+      "aiusage-pill-39": {
+        "description": "사용량 막대 39%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e027"
+        }
+      },
+      "aiusage-pill-40": {
+        "description": "사용량 막대 40%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e028"
+        }
+      },
+      "aiusage-pill-41": {
+        "description": "사용량 막대 41%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e029"
+        }
+      },
+      "aiusage-pill-42": {
+        "description": "사용량 막대 42%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e02a"
+        }
+      },
+      "aiusage-pill-43": {
+        "description": "사용량 막대 43%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e02b"
+        }
+      },
+      "aiusage-pill-44": {
+        "description": "사용량 막대 44%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e02c"
+        }
+      },
+      "aiusage-pill-45": {
+        "description": "사용량 막대 45%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e02d"
+        }
+      },
+      "aiusage-pill-46": {
+        "description": "사용량 막대 46%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e02e"
+        }
+      },
+      "aiusage-pill-47": {
+        "description": "사용량 막대 47%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e02f"
+        }
+      },
+      "aiusage-pill-48": {
+        "description": "사용량 막대 48%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e030"
+        }
+      },
+      "aiusage-pill-49": {
+        "description": "사용량 막대 49%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e031"
+        }
+      },
+      "aiusage-pill-50": {
+        "description": "사용량 막대 50%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e032"
+        }
+      },
+      "aiusage-pill-51": {
+        "description": "사용량 막대 51%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e033"
+        }
+      },
+      "aiusage-pill-52": {
+        "description": "사용량 막대 52%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e034"
+        }
+      },
+      "aiusage-pill-53": {
+        "description": "사용량 막대 53%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e035"
+        }
+      },
+      "aiusage-pill-54": {
+        "description": "사용량 막대 54%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e036"
+        }
+      },
+      "aiusage-pill-55": {
+        "description": "사용량 막대 55%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e037"
+        }
+      },
+      "aiusage-pill-56": {
+        "description": "사용량 막대 56%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e038"
+        }
+      },
+      "aiusage-pill-57": {
+        "description": "사용량 막대 57%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e039"
+        }
+      },
+      "aiusage-pill-58": {
+        "description": "사용량 막대 58%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e03a"
+        }
+      },
+      "aiusage-pill-59": {
+        "description": "사용량 막대 59%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e03b"
+        }
+      },
+      "aiusage-pill-60": {
+        "description": "사용량 막대 60%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e03c"
+        }
+      },
+      "aiusage-pill-61": {
+        "description": "사용량 막대 61%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e03d"
+        }
+      },
+      "aiusage-pill-62": {
+        "description": "사용량 막대 62%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e03e"
+        }
+      },
+      "aiusage-pill-63": {
+        "description": "사용량 막대 63%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e03f"
+        }
+      },
+      "aiusage-pill-64": {
+        "description": "사용량 막대 64%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e040"
+        }
+      },
+      "aiusage-pill-65": {
+        "description": "사용량 막대 65%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e041"
+        }
+      },
+      "aiusage-pill-66": {
+        "description": "사용량 막대 66%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e042"
+        }
+      },
+      "aiusage-pill-67": {
+        "description": "사용량 막대 67%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e043"
+        }
+      },
+      "aiusage-pill-68": {
+        "description": "사용량 막대 68%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e044"
+        }
+      },
+      "aiusage-pill-69": {
+        "description": "사용량 막대 69%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e045"
+        }
+      },
+      "aiusage-pill-70": {
+        "description": "사용량 막대 70%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e046"
+        }
+      },
+      "aiusage-pill-71": {
+        "description": "사용량 막대 71%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e047"
+        }
+      },
+      "aiusage-pill-72": {
+        "description": "사용량 막대 72%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e048"
+        }
+      },
+      "aiusage-pill-73": {
+        "description": "사용량 막대 73%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e049"
+        }
+      },
+      "aiusage-pill-74": {
+        "description": "사용량 막대 74%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e04a"
+        }
+      },
+      "aiusage-pill-75": {
+        "description": "사용량 막대 75%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e04b"
+        }
+      },
+      "aiusage-pill-76": {
+        "description": "사용량 막대 76%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e04c"
+        }
+      },
+      "aiusage-pill-77": {
+        "description": "사용량 막대 77%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e04d"
+        }
+      },
+      "aiusage-pill-78": {
+        "description": "사용량 막대 78%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e04e"
+        }
+      },
+      "aiusage-pill-79": {
+        "description": "사용량 막대 79%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e04f"
+        }
+      },
+      "aiusage-pill-80": {
+        "description": "사용량 막대 80%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e050"
+        }
+      },
+      "aiusage-pill-81": {
+        "description": "사용량 막대 81%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e051"
+        }
+      },
+      "aiusage-pill-82": {
+        "description": "사용량 막대 82%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e052"
+        }
+      },
+      "aiusage-pill-83": {
+        "description": "사용량 막대 83%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e053"
+        }
+      },
+      "aiusage-pill-84": {
+        "description": "사용량 막대 84%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e054"
+        }
+      },
+      "aiusage-pill-85": {
+        "description": "사용량 막대 85%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e055"
+        }
+      },
+      "aiusage-pill-86": {
+        "description": "사용량 막대 86%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e056"
+        }
+      },
+      "aiusage-pill-87": {
+        "description": "사용량 막대 87%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e057"
+        }
+      },
+      "aiusage-pill-88": {
+        "description": "사용량 막대 88%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e058"
+        }
+      },
+      "aiusage-pill-89": {
+        "description": "사용량 막대 89%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e059"
+        }
+      },
+      "aiusage-pill-90": {
+        "description": "사용량 막대 90%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e05a"
+        }
+      },
+      "aiusage-pill-91": {
+        "description": "사용량 막대 91%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e05b"
+        }
+      },
+      "aiusage-pill-92": {
+        "description": "사용량 막대 92%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e05c"
+        }
+      },
+      "aiusage-pill-93": {
+        "description": "사용량 막대 93%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e05d"
+        }
+      },
+      "aiusage-pill-94": {
+        "description": "사용량 막대 94%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e05e"
+        }
+      },
+      "aiusage-pill-95": {
+        "description": "사용량 막대 95%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e05f"
+        }
+      },
+      "aiusage-pill-96": {
+        "description": "사용량 막대 96%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e060"
+        }
+      },
+      "aiusage-pill-97": {
+        "description": "사용량 막대 97%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e061"
+        }
+      },
+      "aiusage-pill-98": {
+        "description": "사용량 막대 98%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e062"
+        }
+      },
+      "aiusage-pill-99": {
+        "description": "사용량 막대 99%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e063"
+        }
+      },
+      "aiusage-pill-100": {
+        "description": "사용량 막대 100%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e064"
+        }
+      },
+      "aiusage-claude": {
+        "description": "Claude 아이콘",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e065"
+        }
+      },
+      "aiusage-codex": {
+        "description": "GPT (Codex) 아이콘",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e066"
+        }
+      },
+      "aiusage-gemini": {
+        "description": "Gemini 아이콘",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e067"
+        }
+      },
+      "aiusage-agy3p": {
+        "description": "Antigravity 3P 아이콘",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e068"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "sh scripts/package.sh",
+    "install-ext": "code --install-extension ai-usage-bar.vsix --force",
+    "build-font": "node scripts/build-font.js",
+    "build-icon": "node scripts/build-icon.js"
+  }
+}

@@ -1,0 +1,40 @@
+# AI Usage Bar (한국어 안내)
+
+**Claude Code · Codex(GPT) · Antigravity(Gemini / 3P)** 사용 한도를 VS Code 하단 상태바와 액티비티바 패널에 원하는 형식으로 띄우는 확장입니다.
+외부 의존 패키지와 빌드 단계가 없는 순수 JS로 작성되었고, 로그인 토큰이나 브라우저 쿠키를 읽지 않습니다.
+
+## 주요 기능
+
+- **액티비티바 패널 (`상세 정보` · `하단바 편집`)**
+  - **상세 정보**: 모든 도구의 5h/주간 사용률, 남은 %, 리셋 카운트다운 및 시각, 플랜/그룹 정보, 개별/전체 새로고침, **`막대: 사용량 ⇄ 남은 한도`** 원클릭 전환
+  - **하단바 편집 & 프로필**: 내장 프리셋 12종(잔여 막대, 아이콘 초간결, 5h+주간 등) 원클릭 전환, 사용자 프로필 저장/이름 변경/삭제, 실시간 하단바 미리보기, 컬러피커·스와치, 토큰·에이전트 아이콘 원클릭 삽입, **`사용⇄남음 반전`**
+- **Claude Code 상태줄 원클릭 자동 연결**
+  - 액티비티바 Claude 카드의 **Claude 상태줄 자동 연결** 버튼(또는 명령 팔레트 `AI 사용량: Claude Code 상태줄 자동 연결`)을 누르면 확장 업데이트에도 깨지지 않는 고정 경로(`~/.cache/ai-usage-bar/hook/`)로 훅을 설치하고 `~/.claude/settings.json`에 안전하게 연결합니다.
+- **에이전트 아이콘 & 반전 막대**
+  - 상태바 아이콘 폰트(`assets/usage-bars.ttf`): `pill`(사용 막대), `leftPill`(남은 한도 막대), `$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)`
+- **한/영 자동 전환 및 크로스 플랫폼**: VS Code 언어 설정에 따라 한국어/영어로 자동 표시되며 macOS · Linux · Windows를 지원합니다.
+
+## 템플릿 토큰 `{provider.구간.항목}`
+
+| 자리 | 값 |
+|:--|:--|
+| `provider` | `claude`, `codex`(GPT), `gemini`, `agy3p`(Antigravity 타사 모델) |
+| `구간` | `5h`, `weekly` |
+| `항목` | `pill`(사용 막대), `leftPill`(남은 막대), `used`(사용 %), `left`(남음 %), `reset`(남은 시간), `resetAt`(리셋 시각), `bar`(사용 글자 막대), `leftBar`(남은 글자 막대) |
+| 에이전트 아이콘 | `$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)` |
+
+## 터미널 확인 & 로컬 빌드
+
+```sh
+node bin/ai-usage.js                 # 지금 조회해서 표로 출력
+node bin/ai-usage.js --cached        # 캐시만 출력
+npm test                             # 테스트 실행
+npm run build-font                   # 아이콘 폰트 재생성
+npm run build-icon                   # 마켓플레이스 PNG 아이콘 재생성
+npm run package                      # ai-usage-bar.vsix 생성
+npm run install-ext                  # VS Code에 설치 (창 다시 로드 필요)
+```
+
+---
+
+*비공식 커뮤니티 확장입니다. Anthropic, OpenAI, Google과 무관합니다.*
