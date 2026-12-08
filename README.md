@@ -7,7 +7,9 @@ Track your **Claude Code**, **Codex (GPT)**, and **Antigravity (Gemini & 3P)** r
 
 [한국어 문서 (README.ko.md)](./README.ko.md)
 
-![Status Bar and Hover Tooltip](./docs/screenshots/statusbar-tooltip.jpg)
+![Status Bar Donut Rings](./docs/screenshots/statusbar-rings.png)
+
+![Status Bar Pill Bars and Hover Tooltip](./docs/screenshots/statusbar-tooltip.jpg)
 
 | Activity Bar — Details View | Activity Bar — Visual Status Bar Editor |
 | :---: | :---: |

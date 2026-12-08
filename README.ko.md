@@ -3,7 +3,9 @@
 **Claude Code · Codex(GPT) · Antigravity(Gemini / 3P)** 사용 한도를 VS Code 하단 상태바와 액티비티바 패널에 원하는 형식으로 띄우는 확장입니다.
 외부 의존 패키지와 빌드 단계가 없는 순수 JS로 작성되었고, 로그인 토큰이나 브라우저 쿠키를 읽지 않습니다.
 
-![상태바와 툴팁](./docs/screenshots/statusbar-tooltip.jpg)
+![상태바 도넛 링](./docs/screenshots/statusbar-rings.png)
+
+![상태바 막대와 툴팁](./docs/screenshots/statusbar-tooltip.jpg)
 
 | 액티비티바 — 상세 정보 | 액티비티바 — 하단바 편집기 |
 | :---: | :---: |
