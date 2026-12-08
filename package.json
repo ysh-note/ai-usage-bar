@@ -145,28 +145,16 @@
           },
           "default": [
             {
-              "text": "Claude {claude.5h.pill} {claude.5h.used}%",
-              "color": "#4f9cf9"
-            },
-            {
-              "text": "{claude.weekly.pill} {claude.weekly.used}%",
+              "text": "$(aiusage-claude) Claude {claude.weekly.leftPill} {claude.weekly.left}%({claude.weekly.resetAt})",
               "color": "#d98e1f"
             },
             {
-              "text": "GPT {codex.5h.pill} {codex.5h.used}%",
-              "color": "#4f9cf9"
+              "text": "$(aiusage-codex) GPT {codex.5h.leftPill} {codex.5h.left}%({codex.5h.resetAt})",
+              "color": "#10b981"
             },
             {
-              "text": "{codex.weekly.pill} {codex.weekly.used}%",
-              "color": "#d98e1f"
-            },
-            {
-              "text": "Gemini {gemini.5h.pill} {gemini.5h.used}%",
-              "color": "#4f9cf9"
-            },
-            {
-              "text": "{gemini.weekly.pill} {gemini.weekly.used}%",
-              "color": "#d98e1f"
+              "text": "$(aiusage-gemini) Gemini {gemini.5h.leftPill} {gemini.5h.left}%({gemini.5h.resetAt})",
+              "color": "#a78bfa"
             }
           ],
           "markdownDescription": "%cfg.items.desc%"
@@ -194,7 +182,7 @@
             "%cfg.barMode.used%",
             "%cfg.barMode.left%"
           ],
-          "default": "used",
+          "default": "left",
           "description": "%cfg.barMode.desc%"
         },
         "aiUsage.barColors": {

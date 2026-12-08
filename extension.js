@@ -48,10 +48,10 @@ const QUICK_ADD_ITEMS_USED = {
 };
 
 const QUICK_ADD_ITEMS_LEFT = {
-  claude: [{ text: '$(aiusage-claude) Claude(Week) {claude.weekly.leftPill} {claude.weekly.left}%({claude.weekly.resetAt})', color: '#d98e1f' }],
-  codex: [{ text: '$(aiusage-codex) GPT(5h) {codex.5h.leftPill} {codex.5h.left}%', color: '#10b981' }],
-  gemini: [{ text: '$(aiusage-gemini) Gemini(5h) {gemini.5h.leftPill} {gemini.5h.left}%', color: '#a78bfa' }],
-  agy3p: [{ text: '$(aiusage-agy3p) 3P(5h) {agy3p.5h.leftPill} {agy3p.5h.left}%', color: '#38bdf8' }],
+  claude: [{ text: '$(aiusage-claude) Claude {claude.weekly.leftPill} {claude.weekly.left}%({claude.weekly.resetAt})', color: '#d98e1f' }],
+  codex: [{ text: '$(aiusage-codex) GPT {codex.5h.leftPill} {codex.5h.left}%({codex.5h.resetAt})', color: '#10b981' }],
+  gemini: [{ text: '$(aiusage-gemini) Gemini {gemini.5h.leftPill} {gemini.5h.left}%({gemini.5h.resetAt})', color: '#a78bfa' }],
+  agy3p: [{ text: '$(aiusage-agy3p) 3P {agy3p.5h.leftPill} {agy3p.5h.left}%({agy3p.5h.resetAt})', color: '#38bdf8' }],
 };
 
 const byOrder = (order) => (a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99);

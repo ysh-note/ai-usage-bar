@@ -117,10 +117,10 @@ test('activate: 기본 설정으로 항목을 만들고 등록된 아이콘만 �
   const env = makeMockEnv({ items: [...defaultItems, 'GPT {codex.weekly.used}%'] });
 
   await runWithEnv(env, () => {
-    assert.strictEqual(env.created.length, 7);
+    assert.strictEqual(env.created.length, 4);
     assert.ok(env.created.every((i) => i.shown && typeof i.text === 'string' && i.tooltip instanceof env.MarkdownString));
-    assert.strictEqual(env.created[0].color, '#4f9cf9');
-    assert.strictEqual(env.created[6].color, undefined);
+    assert.strictEqual(env.created[0].color, '#d98e1f');
+    assert.strictEqual(env.created[3].color, undefined);
     assert.ok(env.created[0].priority > env.created[1].priority);
     assert.match(env.created[0].tooltip.value, /command:aiUsage\.openPanel/);
     assert.match(env.created[0].tooltip.value, /command:aiUsage\.switchProfile/);
@@ -161,9 +161,9 @@ test('액티비티바 패널: 상태 전송, 프로필 저장/전환/이름변�
     assert.ok(posted.length >= 1 && posted[0].type === 'state');
     assert.ok(posted[0].payload.providers.length >= 4);
 
-    // 1. 내장 잔여 막대 프로필 전환 (barMode 도 함께 left 로 바뀐다)
-    await onMsg({ type: 'switchProfile', profileId: 'left-focus' });
-    assert.strictEqual(env.config.activeProfile, 'left-focus');
+    // 1. 내장 아이콘 초간결 잔여 막대 프로필 전환 (barMode 도 함께 left 로 바뀐다)
+    await onMsg({ type: 'switchProfile', profileId: 'icon-left-compact' });
+    assert.strictEqual(env.config.activeProfile, 'icon-left-compact');
     assert.strictEqual(env.config.barMode, 'left');
     assert.strictEqual(env.config.items.length, 3);
     assert.match(env.config.items[0].text, /leftPill/);
