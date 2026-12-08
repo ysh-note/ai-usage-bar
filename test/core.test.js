@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { render, tokensIn, fmtRel, fmtAgo } = require('../lib/format');
+const { render, tokensIn, fmtRel, fmtAgo, ringStep } = require('../lib/format');
 const { parseCodex, parseAgy, mergeClaude, windowName } = require('../lib/providers');
 const {
   BUILTIN_PROFILES,
@@ -107,8 +107,26 @@ test('pill / leftPill / leftBar: 사용량 막대와 남은 한도 막대가 반
   assert.strictEqual(render('{codex.5h.bar} / {codex.5h.leftBar}', { codex: { windows: { '5h': { used: 4, resetsAt: null } } } }, NOW).text, '▱▱▱▱▱ / ▰▰▰▰▰');
 });
 
-test('툴팁 SVG: 값이 들어가고 에이전트 아이콘과 특수문자 이스케이프가 동작한다', () => {
-  const { usageSvg } = require('../lib/svg');
+test('ring / leftRing: 5% 스텝 도넛 링 아이콘과 터미널 원형 기호로 렌더된다', () => {
+  assert.strictEqual(ringStep(0), 0);
+  assert.strictEqual(ringStep(2), 5);
+  assert.strictEqual(ringStep(52), 50);
+  assert.strictEqual(ringStep(98), 95);
+  assert.strictEqual(ringStep(100), 100);
+  const providers = { claude: { windows: { weekly: { used: 48, resetsAt: null } } } };
+  assert.strictEqual(
+    render('{claude.weekly.ring} / {claude.weekly.leftRing}', providers, NOW, { icons: true }).text,
+    '$(aiusage-ring-50) / $(aiusage-ring-50)'
+  );
+  assert.strictEqual(
+    render('{claude.weekly.ring} / {claude.weekly.leftRing}', { claude: { windows: { weekly: { used: 4, resetsAt: null } } } }, NOW, { icons: true }).text,
+    '$(aiusage-ring-5) / $(aiusage-ring-95)'
+  );
+  assert.strictEqual(render('{claude.weekly.leftRing}', providers, NOW).text, '◑');
+});
+
+test('툴팁 SVG (bars / rings): 값이 들어가고 에이전트 아이콘과 특수문자 이스케이프가 동작한다', () => {
+  const { usageSvg, usageRingsSvg } = require('../lib/svg');
   const svg = usageSvg(
     [{ id: 'claude', label: 'A<b>', rows: [{ name: '5h', used: 47, reset: '2h 뒤', color: '#4f9cf9' }, { name: 'weekly', used: 0, reset: '', color: '"x' }] }],
     { text: '#ccc', muted: '#888', track: '#444' }
@@ -119,6 +137,15 @@ test('툴팁 SVG: 값이 들어가고 에이전트 아이콘과 특수문자 이
   assert.ok(!svg.includes('"x'));
   assert.match(svg, /id="c0-0"/);
   assert.match(svg, /<path d="M11 2/);
+
+  const ringsSvg = usageRingsSvg(
+    [{ id: 'codex', label: 'GPT', rows: [{ name: '5h', used: 92, reset: 'in 4h', color: '#4f9cf9' }, { name: 'weekly', used: 72, reset: 'in 4d', color: '#d98e1f' }] }],
+    { text: '#ccc', muted: '#888', track: '#444' }
+  );
+  assert.match(ringsSvg, /^<svg /);
+  assert.match(ringsSvg, /stroke-dasharray=/);
+  assert.match(ringsSvg, />92%</);
+  assert.match(ringsSvg, />72%</);
 });
 
 test('fmtAgo: 1분 미만은 방금, 이상은 N분 전', () => {

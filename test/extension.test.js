@@ -161,12 +161,15 @@ test('액티비티바 패널: 상태 전송, 프로필 저장/전환/이름변�
     assert.ok(posted.length >= 1 && posted[0].type === 'state');
     assert.ok(posted[0].payload.providers.length >= 4);
 
-    // 1. 내장 아이콘 초간결 잔여 막대 프로필 전환 (barMode 도 함께 left 로 바뀐다)
-    await onMsg({ type: 'switchProfile', profileId: 'icon-left-compact' });
-    assert.strictEqual(env.config.activeProfile, 'icon-left-compact');
+    // 1. 내장 쿼터링 프로필 전환 (barMode=left, tooltip=rings 도 함께 전환된다)
+    await onMsg({ type: 'switchProfile', profileId: 'rings-focus' });
+    assert.strictEqual(env.config.activeProfile, 'rings-focus');
     assert.strictEqual(env.config.barMode, 'left');
+    assert.strictEqual(env.config.tooltip, 'rings');
     assert.strictEqual(env.config.items.length, 3);
-    assert.match(env.config.items[0].text, /leftPill/);
+    assert.match(env.config.items[0].text, /leftRing/);
+    const activeRingItems = env.created.filter((i) => !i.disposed);
+    assert.match(activeRingItems[0].text, /\$\(aiusage-ring-\d+\)/);
 
     // 1-b. 상세 패널에서 막대 기준 토글
     await onMsg({ type: 'setBarMode', barMode: 'used' });

@@ -15,10 +15,10 @@ Track your **Claude Code**, **Codex (GPT)**, and **Antigravity (Gemini & 3P)** r
 
 ## Features
 
-- **Custom Status Bar Pill Bars & Agent Icons**: Built-in COLR TrueType icon font with 0–100% rounded progress bars (`pill` for Used, `leftPill` for Remaining) and monochrome glyphs for each agent (`$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)`).
+- **Custom Status Bar Pill Bars, Donut Rings & Agent Icons**: Built-in COLR TrueType icon font with 0–100% rounded progress bars (`pill` / `leftPill`), compact circular donut rings (`ring` / `leftRing`), and monochrome glyphs for each agent (`$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)`).
 - **Activity Bar Panel**:
-  - **Details View**: Usage meters for every window (`5h`, `weekly`), remaining %, reset countdown & exact reset timestamp, plan/group badges, per-provider refresh, and 1-click **Used ⇄ Remaining** bar toggle.
-  - **Visual Status Bar Editor**: Live status bar preview with real usage values, item add/duplicate/reorder/delete, color picker & preset swatches, 1-click token & icon insertion, and 1-click **Invert Used ⇄ Left**.
+  - **Details View**: Live concentric 3-ring hero widget (Claude · GPT · Gemini), usage meters for every window (`5h`, `weekly`), remaining %, reset countdown & exact reset timestamp, plan/group badges, per-provider refresh, and 1-click **Used ⇄ Remaining** toggle.
+  - **Visual Status Bar Editor**: Live status bar preview with real usage values, structured field-by-field item editor (Agent, Window, Icon, Label, Bar/Ring, Percent, Reset, Color) plus Raw mode, and 1-click **Invert Used ⇄ Left**.
 - **Switchable Profiles**: 12 built-in presets (Remaining Bars, Icon Compact, 5h + Weekly, Text Countdown, etc.) plus unlimited custom profiles saved in User Settings, switchable from the sidebar or Command Palette (`AI Usage: Switch Status Bar Profile`).
 - **1-Click Claude Code Hook Setup**: Automatically installs a version-stable hook under `~/.cache/ai-usage-bar/hook/` and safely connects `~/.claude/settings.json` (with automatic backup if a custom `statusLine` already exists).
 - **Multi-Window & Quiet by Design**: Multiple VS Code windows share `~/.cache/ai-usage-bar/*.json` so polling never duplicates. Providers omitted from your status bar templates are not polled, and missing optional CLIs appear calmly as *Not installed*.
@@ -53,14 +53,14 @@ Use the **Status Bar** tab in the Activity Bar panel for live visual editing, or
 |:--|:--|
 | `provider` | `claude`, `codex`, `gemini`, `agy3p` |
 | `window` | `5h`, `weekly` |
-| `field` | `pill` (used rounded bar), `leftPill` (remaining rounded bar), `used` (used %), `left` (remaining %), `reset` (countdown, e.g. `2h 13m`), `resetAt` (clock time, e.g. `15:00` or `12/13 09:00`), `bar` (`▰▰▱▱▱`), `leftBar` (remaining text bar) |
+| `field` | `pill` (used bar), `leftPill` (remaining bar), `ring` (used donut ring), `leftRing` (remaining donut ring), `used` (used %), `left` (remaining %), `reset` (countdown, e.g. `2h 13m`), `resetAt` (clock time, e.g. `15:00` or `12/13 09:00`), `bar` (`▰▰▱▱▱`), `leftBar` (remaining text bar) |
 | Agent icons | `$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)` |
 
 ## Key Settings
 
 - `aiUsage.items`: Status bar cells (`string` or `{ text, color }`)
 - `aiUsage.barMode`: `used` (0% → 100%) or `left` (100% → 0%) for tooltips and Details panel
-- `aiUsage.tooltip`: `bars` (SVG chart) or `table` (Markdown table)
+- `aiUsage.tooltip`: `bars` (SVG bar chart), `rings` (concentric donut rings), or `table` (Markdown table)
 - `aiUsage.warnAt` / `aiUsage.dangerAt` / `aiUsage.highlight`: Threshold highlighting (`background`, `text`, `off`)
 - `aiUsage.clickAction`: `refresh`, `openPanel`, or `switchProfile`
 - `aiUsage.alignment` / `aiUsage.priority` / `aiUsage.refreshSeconds`

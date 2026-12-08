@@ -184,16 +184,70 @@ const AGENT_ICONS = [
   { id: 'aiusage-agy3p', description: 'Antigravity 3P 아이콘', contours: agy3pIconContours },
 ];
 
+// ---------- 도넛 링 글리프 (0, 5, ..., 100%, 21단계) ----------
+const RING_STEPS = Array.from({ length: 21 }, (_, i) => i * 5);
+const RING_RO = 420;
+const RING_RI = 240;
+const RING_RM = (RING_RO + RING_RI) / 2;
+const RING_RC = (RING_RO - RING_RI) / 2;
+
+function ringTrackContours() {
+  return [
+    tidy(arc(ICX, ICY, RING_RO, 90, -270)),
+    reversed(tidy(arc(ICX, ICY, RING_RI, 90, -270))),
+  ];
+}
+
+function ringFillContours(pct) {
+  if (pct <= 0) return [];
+  if (pct >= 100) return ringTrackContours();
+  const a0 = 90;
+  const a1 = 90 - pct * 3.6;
+  const outer = arc(ICX, ICY, RING_RO, a0, a1);
+  const inner = arc(ICX, ICY, RING_RI, a0, a1).slice().reverse();
+  if (pct >= 95) {
+    // 95% 에서는 양끝 둥근 캡이 서로 겹치지 않도록 깔끔한 방사형 절단면을 쓴다.
+    return [tidy([...outer, ...inner])];
+  }
+  const [ex, ey] = polar(a1, RING_RM);
+  const endCap = arc(ex, ey, RING_RC, a1, a1 - 180);
+  const [sx, sy] = polar(a0, RING_RM);
+  const startCap = arc(sx, sy, RING_RC, a0 + 180, a0);
+  return [tidy([...outer, ...endCap, ...inner, ...startCap])];
+}
+
+function ringMonoContours(pct) {
+  if (pct <= 0) {
+    return [
+      tidy(arc(ICX, ICY, RING_RO, 90, -270)),
+      reversed(tidy(arc(ICX, ICY, RING_RO - 60, 90, -270))),
+    ];
+  }
+  return ringFillContours(pct);
+}
+
 // ---------- 글리프 목록 ----------
-// 0: .notdef, 1: 트랙, 2~102: 채움 0~100%, 103~203: 기본 막대 0~100%, 204~207: 에이전트 아이콘 4종
+// 0: .notdef
+// 1: 막대 트랙, 2~102: 막대 채움 0~100%
+// 103: 링 트랙, 104~124: 링 채움 0~100%(5% 단위)
+// 125~225: 기본 막대 0~100% (U+E000~U+E064)
+// 226~229: 에이전트 아이콘 4종 (U+E065~U+E068)
+// 230~250: 기본 링 0~100% (U+E069~U+E07D)
 
 const glyphs = [{ contours: [], advance: 500 }, { contours: trackContours(), advance: ADVANCE }];
 for (let p = 0; p <= 100; p++) glyphs.push({ contours: fillContours(p), advance: ADVANCE });
+const RING_TRACK_GID = glyphs.length;
+glyphs.push({ contours: ringTrackContours(), advance: ICON_ADV });
+const RING_FILL_GID = glyphs.length;
+for (const pct of RING_STEPS) glyphs.push({ contours: ringFillContours(pct), advance: ICON_ADV });
+
+const BASE_GID = glyphs.length;
 for (let p = 0; p <= 100; p++) glyphs.push({ contours: monoContours(p), advance: ADVANCE });
 for (const icon of AGENT_ICONS) glyphs.push({ contours: icon.contours(), advance: ICON_ADV });
+const RING_BASE_GID = glyphs.length;
+for (const pct of RING_STEPS) glyphs.push({ contours: ringMonoContours(pct), advance: ICON_ADV });
 const TRACK_GID = 1;
 const FILL_GID = 2;
-const BASE_GID = 103;
 
 // ---------- 바이너리 도우미 ----------
 
@@ -369,8 +423,8 @@ function buildTables() {
     .u16(0)
     .done();
 
-  // cmap: U+E000 ~ U+E064 (막대 0~100%), U+E065 ~ U+E068 (에이전트 아이콘) -> 기본 글리프
-  const lastCode = FIRST_CODE + 100 + AGENT_ICONS.length;
+  // cmap: U+E000~U+E064 (막대), U+E065~U+E068 (에이전트 아이콘), U+E069~U+E07D (도넛 링) -> 기본 글리프
+  const lastCode = FIRST_CODE + 100 + AGENT_ICONS.length + RING_STEPS.length;
   const sub = new Writer()
     .u16(4)
     .u16(32)
@@ -453,7 +507,7 @@ function buildTables() {
   // post (version 3: 글리프 이름 없음)
   const post = new Writer().u32(0x00030000).u32(0).i16(-100).i16(50).u32(0).u32(0).u32(0).u32(0).u32(0).done();
 
-  // COLR v0: 기본 글리프마다 [트랙(팔레트 0), 채움(0xFFFF = 글자색)]
+  // COLR v0: 기본 막대(101) + 기본 링(21) 마다 [트랙(팔레트 0), 채움(0xFFFF = 글자색)]
   const baseRecords = new Writer();
   const layerRecords = new Writer();
   let layerIndex = 0;
@@ -467,11 +521,22 @@ function buildTables() {
       layerIndex += 1;
     }
   }
+  RING_STEPS.forEach((_, i) => {
+    const hasFill = glyphs[RING_FILL_GID + i].contours.length > 0;
+    baseRecords.u16(RING_BASE_GID + i).u16(layerIndex).u16(hasFill ? 2 : 1);
+    layerRecords.u16(RING_TRACK_GID).u16(0);
+    layerIndex += 1;
+    if (hasFill) {
+      layerRecords.u16(RING_FILL_GID + i).u16(0xffff);
+      layerIndex += 1;
+    }
+  });
+  const colrCount = 101 + RING_STEPS.length;
   const colr = new Writer()
     .u16(0)
-    .u16(101)
+    .u16(colrCount)
     .u32(14)
-    .u32(14 + 101 * 6)
+    .u32(14 + colrCount * 6)
     .u16(layerIndex)
     .bytes(baseRecords.done())
     .bytes(layerRecords.done())
@@ -537,6 +602,12 @@ function main() {
     icons[icon.id] = {
       description: icon.description,
       default: { fontPath: FONT_REL, fontCharacter: `\\${(FIRST_CODE + 101 + i).toString(16)}` },
+    };
+  });
+  RING_STEPS.forEach((pct, i) => {
+    icons[`aiusage-ring-${pct}`] = {
+      description: `사용량 링 ${pct}%`,
+      default: { fontPath: FONT_REL, fontCharacter: `\\${(FIRST_CODE + 101 + AGENT_ICONS.length + i).toString(16)}` },
     };
   });
   pkg.contributes.icons = icons;

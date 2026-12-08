@@ -2,7 +2,7 @@
   "name": "quotarings",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "ys-dev",
   "license": "MIT",
   "repository": {
@@ -163,10 +163,12 @@
           "type": "string",
           "enum": [
             "bars",
+            "rings",
             "table"
           ],
           "enumDescriptions": [
             "%cfg.tooltip.bars%",
+            "%cfg.tooltip.rings%",
             "%cfg.tooltip.table%"
           ],
           "default": "bars",
@@ -315,6 +317,7 @@
                 "type": "string",
                 "enum": [
                   "bars",
+                  "rings",
                   "table"
                 ]
               },
@@ -1065,6 +1068,153 @@
         "default": {
           "fontPath": "./assets/usage-bars.ttf",
           "fontCharacter": "\\e068"
+        }
+      },
+      "aiusage-ring-0": {
+        "description": "사용량 링 0%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e069"
+        }
+      },
+      "aiusage-ring-5": {
+        "description": "사용량 링 5%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e06a"
+        }
+      },
+      "aiusage-ring-10": {
+        "description": "사용량 링 10%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e06b"
+        }
+      },
+      "aiusage-ring-15": {
+        "description": "사용량 링 15%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e06c"
+        }
+      },
+      "aiusage-ring-20": {
+        "description": "사용량 링 20%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e06d"
+        }
+      },
+      "aiusage-ring-25": {
+        "description": "사용량 링 25%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e06e"
+        }
+      },
+      "aiusage-ring-30": {
+        "description": "사용량 링 30%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e06f"
+        }
+      },
+      "aiusage-ring-35": {
+        "description": "사용량 링 35%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e070"
+        }
+      },
+      "aiusage-ring-40": {
+        "description": "사용량 링 40%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e071"
+        }
+      },
+      "aiusage-ring-45": {
+        "description": "사용량 링 45%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e072"
+        }
+      },
+      "aiusage-ring-50": {
+        "description": "사용량 링 50%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e073"
+        }
+      },
+      "aiusage-ring-55": {
+        "description": "사용량 링 55%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e074"
+        }
+      },
+      "aiusage-ring-60": {
+        "description": "사용량 링 60%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e075"
+        }
+      },
+      "aiusage-ring-65": {
+        "description": "사용량 링 65%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e076"
+        }
+      },
+      "aiusage-ring-70": {
+        "description": "사용량 링 70%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e077"
+        }
+      },
+      "aiusage-ring-75": {
+        "description": "사용량 링 75%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e078"
+        }
+      },
+      "aiusage-ring-80": {
+        "description": "사용량 링 80%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e079"
+        }
+      },
+      "aiusage-ring-85": {
+        "description": "사용량 링 85%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e07a"
+        }
+      },
+      "aiusage-ring-90": {
+        "description": "사용량 링 90%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e07b"
+        }
+      },
+      "aiusage-ring-95": {
+        "description": "사용량 링 95%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e07c"
+        }
+      },
+      "aiusage-ring-100": {
+        "description": "사용량 링 100%",
+        "default": {
+          "fontPath": "./assets/usage-bars.ttf",
+          "fontCharacter": "\\e07d"
         }
       }
     }

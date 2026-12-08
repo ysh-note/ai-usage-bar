@@ -3,7 +3,7 @@ const fs = require('fs');
 const vscode = require('vscode');
 const { CACHE_DIR, SOURCES, sourceOf, refreshSource, loadAll } = require('./lib/providers');
 const { render, tokensIn, fmtRel, fmtAgo, fmtAt } = require('./lib/format');
-const { usageSvg } = require('./lib/svg');
+const { usageSvg, usageRingsSvg } = require('./lib/svg');
 const {
   normalizeItems,
   serializeItems,
@@ -111,7 +111,7 @@ function activate(context) {
       highlight: ['background', 'text', 'off'].includes(c.get('highlight')) ? c.get('highlight') : 'background',
       warnAt: numOr(c.get('warnAt'), 70),
       dangerAt: numOr(c.get('dangerAt'), 90),
-      tooltip: c.get('tooltip') === 'table' ? 'table' : 'bars',
+      tooltip: ['bars', 'rings', 'table'].includes(c.get('tooltip')) ? c.get('tooltip') : 'bars',
       barMode: c.get('barMode') === 'left' ? 'left' : 'used',
       barColors,
       refreshSeconds: Math.max(15, numOr(c.get('refreshSeconds'), 60)),
@@ -188,7 +188,8 @@ function activate(context) {
       const theme = light
         ? { text: '#3b3b3b', muted: '#6f6f6f', track: 'rgba(128,128,128,0.3)' }
         : { text: '#d4d4d4', muted: '#9a9a9a', track: 'rgba(128,128,128,0.4)' };
-      const svg = usageSvg(
+      const svgFn = c.get('tooltip') === 'rings' ? usageRingsSvg : usageSvg;
+      const svg = svgFn(
         groups.map((group) => ({
           id: group.id,
           label: group.label,
@@ -459,7 +460,7 @@ function activate(context) {
       if (['background', 'text', 'off'].includes(settings.highlight)) entry.highlight = settings.highlight;
       if (Number.isFinite(Number(settings.warnAt))) entry.warnAt = Number(settings.warnAt);
       if (Number.isFinite(Number(settings.dangerAt))) entry.dangerAt = Number(settings.dangerAt);
-      if (settings.tooltip === 'bars' || settings.tooltip === 'table') entry.tooltip = settings.tooltip;
+      if (['bars', 'rings', 'table'].includes(settings.tooltip)) entry.tooltip = settings.tooltip;
       if (settings.barMode === 'used' || settings.barMode === 'left') entry.barMode = settings.barMode;
     }
     customMap[id] = entry;
