@@ -33,14 +33,12 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" *.vsix --clobber
           else
-            gh release create "$TAG" *.vsix \
-              --title "QuotaRings $TAG" \
-              --notes "QuotaRings VS Code / Cursor / Antigravity extension and cross-platform floating desktop widget (macOS, Windows, Linux).
-
-> **macOS unsigned app note**: If macOS blocks the app on first launch, run:
-> \`\`\`sh
-> xattr -cr /Applications/QuotaRings.app
-> \`\`\`"
+            printf '%s\n' \
+              "QuotaRings VS Code / Cursor / Antigravity extension and cross-platform floating desktop widget (macOS, Windows, Linux)." \
+              "" \
+              "> **macOS unsigned app note**: If macOS blocks the app on first launch, run:" \
+              "> \`xattr -cr /Applications/QuotaRings.app\`" > release-notes.md
+            gh release create "$TAG" *.vsix --title "QuotaRings $TAG" --notes-file release-notes.md
           fi
 
   desktop-tauri:
