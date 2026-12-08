@@ -1224,6 +1224,7 @@
     "package": "sh scripts/package.sh",
     "install-ext": "code --install-extension ai-usage-bar.vsix --force",
     "build-font": "node scripts/build-font.js",
-    "build-icon": "node scripts/build-icon.js"
+    "build-icon": "node scripts/build-icon.js",
+    "build-desktop": "sh desktop/build.sh"
   }
 }

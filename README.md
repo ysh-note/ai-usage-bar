@@ -68,6 +68,19 @@ Use the **Status Bar** tab in the Activity Bar panel for live visual editing, or
 - `aiUsage.alignment` / `aiUsage.priority` / `aiUsage.refreshSeconds`
 - `aiUsage.codexPath` / `aiUsage.agyPath`: Optional manual CLI paths
 
+## macOS Floating Desktop Widget (`QuotaRings.app`)
+
+Want the concentric 3-ring widget floating in the bottom-right corner of your screen even when VS Code is closed? Build the standalone ~690 KB native macOS SwiftUI app (shares `~/.cache/ai-usage-bar/*.json` with the extension):
+
+```sh
+npm run build-desktop
+open desktop/build/QuotaRings.app
+```
+
+- Always-on-top frosted-glass 3-ring orb in the bottom-right (freely draggable, remembers position)
+- Click to expand detailed breakdown card + **Left ⇄ Used** toggle + manual refresh
+- Native macOS Menu Bar icon with quick stats & Show/Hide toggle
+
 ## Development & Publishing
 
 ```sh

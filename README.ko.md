@@ -32,6 +32,19 @@
 | `항목` | `pill`(사용 막대), `leftPill`(남은 막대), `ring`(사용 도넛 링), `leftRing`(남은 도넛 링), `used`(사용 %), `left`(남음 %), `reset`(남은 시간), `resetAt`(리셋 시각), `bar`(사용 글자 막대), `leftBar`(남은 글자 막대) |
 | 에이전트 아이콘 | `$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)` |
 
+## macOS 우측 하단 플로팅 미니 위젯 (`QuotaRings.app`)
+
+VS Code를 닫고 있을 때도 화면 오른쪽 아래에 동심원 3중 링 위젯을 띄워둘 수 있는 초경량(~690 KB) 네이티브 macOS 앱입니다. VS Code 확장과 `~/.cache/ai-usage-bar/*.json` 캐시를 그대로 공유합니다.
+
+```sh
+npm run build-desktop
+open desktop/build/QuotaRings.app
+```
+
+- 화면 우측 하단 반투명 글래스 3중 링 플로팅 위젯 (자유 드래그 + 위치 기억)
+- 클릭하면 상세 카드가 위·왼쪽으로 펼쳐지며 `Left ⇄ Used` 전환 및 즉시 새로고침 지원
+- macOS 상단 메뉴바 3중 링 아이콘 & 표시/숨기기 토글 포함
+
 ## 터미널 확인 & 로컬 빌드
 
 ```sh

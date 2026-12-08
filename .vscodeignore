@@ -1,6 +1,7 @@
 test/**
 scripts/**
 docs/**
+desktop/**
 *.vsix
 .vscodeignore
 .gitignore
