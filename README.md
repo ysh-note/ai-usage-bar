@@ -7,6 +7,12 @@ Track your **Claude Code**, **Codex (GPT)**, and **Antigravity (Gemini & 3P)** r
 
 [한국어 문서 (README.ko.md)](./README.ko.md)
 
+![Status Bar and Hover Tooltip](./docs/screenshots/statusbar-tooltip.jpg)
+
+| Activity Bar — Details View | Activity Bar — Visual Status Bar Editor |
+| :---: | :---: |
+| <img src="./docs/screenshots/panel-details.jpg" alt="Details Panel" width="320" /> | <img src="./docs/screenshots/panel-editor.jpg" alt="Status Bar Editor" width="320" /> |
+
 ## Features
 
 - **Custom Status Bar Pill Bars & Agent Icons**: Built-in COLR TrueType icon font with 0–100% rounded progress bars (`pill` for Used, `leftPill` for Remaining) and monochrome glyphs for each agent (`$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)`).
