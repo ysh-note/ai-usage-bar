@@ -45,6 +45,16 @@
   "activationEvents": [
     "onStartupFinished"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In untrusted workspaces, custom CLI executable path overrides are disabled.",
+      "restrictedConfigurations": [
+        "aiUsage.codexPath",
+        "aiUsage.agyPath"
+      ]
+    }
+  },
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -246,11 +256,13 @@
         "aiUsage.codexPath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "%cfg.codexPath.desc%"
         },
         "aiUsage.agyPath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "%cfg.agyPath.desc%"
         },
         "aiUsage.clickAction": {
@@ -1220,7 +1232,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.js",
+    "test": "node scripts/run-tests.js",
     "package": "sh scripts/package.sh",
     "install-ext": "code --install-extension ai-usage-bar.vsix --force",
     "build-font": "node scripts/build-font.js",

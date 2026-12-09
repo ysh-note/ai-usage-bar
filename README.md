@@ -21,9 +21,9 @@ Track your **Claude Code**, **Codex (GPT)**, and **Antigravity (Gemini & 3P)** r
 - **Activity Bar Panel**:
   - **Details View**: Live concentric 3-ring hero widget (Claude · GPT · Gemini), usage meters for every window (`5h`, `weekly`), remaining %, reset countdown & exact reset timestamp, plan/group badges, per-provider refresh, and 1-click **Used ⇄ Remaining** toggle.
   - **Visual Status Bar Editor**: Live status bar preview with real usage values, structured field-by-field item editor (Agent, Window, Icon, Label, Bar/Ring, Percent, Reset, Color) plus Raw mode, and 1-click **Invert Used ⇄ Left**.
-- **Switchable Profiles**: 12 built-in presets (Remaining Bars, Icon Compact, 5h + Weekly, Text Countdown, etc.) plus unlimited custom profiles saved in User Settings, switchable from the sidebar or Command Palette (`AI Usage: Switch Status Bar Profile`).
-- **1-Click Claude Code Hook Setup**: Automatically installs a version-stable hook under `~/.cache/ai-usage-bar/hook/` and safely connects `~/.claude/settings.json` (with automatic backup if a custom `statusLine` already exists).
-- **Multi-Window & Quiet by Design**: Multiple VS Code windows share `~/.cache/ai-usage-bar/*.json` so polling never duplicates. Providers omitted from your status bar templates are not polled, and missing optional CLIs appear calmly as *Not installed*.
+- **Switchable Profiles**: 14 built-in presets (Default, Donut Rings, Icon Compact, Remaining Bars, Used Bars, Text Countdown, Numbers Only, etc.) plus unlimited custom profiles saved in User Settings, switchable from the sidebar or Command Palette (`AI Usage: Switch Status Bar Profile`).
+- **1-Click Claude Code Hook Setup**: Automatically installs a version-stable hook in your persistent user data folder (`~/.local/share/ai-usage-bar/hook/`, or `%LOCALAPPDATA%\ai-usage-bar\hook\` on Windows; older `~/.cache` installs are migrated automatically) and safely connects `~/.claude/settings.json` (with automatic backup if a custom `statusLine` already exists).
+- **Multi-Window & Quiet by Design**: All VS Code windows (and the desktop app) share `~/.cache/ai-usage-bar/*.json`. Before polling a CLI, a window takes a short-lived per-source lock file (`codex.lock` / `agy.lock`, created atomically and reclaimed after 45 s if its owner died) and records a `checkedAt` claim, so normally only one process polls each CLI per refresh interval; the others skip that cycle and read the shared result. Writes are atomic, and a slow failure never overwrites a newer successful reading. (A manual *Refresh* may still query again.) Providers omitted from your status bar templates are not polled, and missing optional CLIs appear calmly as *Not installed*.
 - **Bilingual**: Automatically adapts to English or Korean (`vscode.env.language`).
 
 ## Data Sources
@@ -72,11 +72,14 @@ Use the **Status Bar** tab in the Activity Bar panel for live visual editing, or
 
 Want the concentric 3-ring widget or mini status bar floating in the bottom-right corner of your screen even when VS Code is closed? Download the prebuilt installer for **macOS (`.dmg`)**, **Windows (`.exe` / `.msi`)**, or **Linux (`.AppImage` / `.deb`)** from [GitHub Releases](https://github.com/ysh-note/ai-usage-bar/releases).
 
-- Built with **Tauri v2** (`desktop-tauri/`) — ~5–8 MB native binary, zero Node.js required, shares `~/.cache/ai-usage-bar/*.json` with the VS Code extension
-- Always-on-top frosted-glass **3-Ring Orb** or **Mini Bar** floating in the bottom-right (freely draggable, remembers position & size)
+- Built with **Tauri v2** (`desktop-tauri/`) — ~5–8 MB native binary. Codex and Antigravity usage is polled directly from Rust, so the app itself **does not need Node.js**; it shares `~/.cache/ai-usage-bar/*.json` (and the same lock files) with the VS Code extension
+- Always-on-top frosted-glass **3-Ring Orb** or **Mini Bar** in the bottom-right corner — freely draggable; **remembers its position** (restored onto a visible screen if your monitor layout changed) and the expanded card size. On Linux Wayland the compositor controls window placement, so position may not be restored there
 - Click to expand into a resizable card with **Details** and **Customize** tabs (ring slot agent/window/color picker, `S/M/L` size, opacity, presets, warn/danger thresholds, pin open)
-- Native system tray / Menu Bar icon with quick toggle & reset
-- Also includes an ultra-lightweight native macOS SwiftUI build (`npm run build-desktop`, ~1.3 MB)
+- **1-click Claude Code hook setup** from the Claude card in **Details** (same safe install and `settings.json` backup as the VS Code extension; no extension required). Note: the hook itself is a small script that **Claude Code runs with Node.js**, so showing Claude usage requires Node.js to be installed even though the app itself does not
+- **English / Korean UI** (auto-detected, or pick a language in Customize)
+- System tray / Menu Bar icon with quick toggle & position reset (on Linux desktops without a reliable tray, *Hide* is disabled so the widget can't get lost)
+
+**Native macOS SwiftUI build** (`desktop/`, `npm run build-desktop`, ~2 MB, macOS 13+): an even lighter alternative for macOS only. Unlike the Tauri app it **requires Node.js** — it refreshes usage and installs the Claude hook by running bundled helper scripts with `node` (found via Homebrew, Volta, nvm, fnm or your login shell).
 
 > **macOS note (unsigned open-source build)**: On first launch after downloading from GitHub Releases, run `xattr -cr /Applications/QuotaRings.app`.
 
@@ -86,9 +89,11 @@ Want the concentric 3-ring widget or mini status bar floating in the bottom-righ
 npm test              # Run unit & extension tests
 npm run build-font    # Rebuild assets/usage-bars.ttf & icons
 npm run build-icon    # Rebuild assets/icon.png
-npm run package       # Build ai-usage-bar.vsix (zero external deps)
+npm run package       # Build ai-usage-bar.vsix with only node + zip (metadata read from package.json)
 npm run install-ext   # Install locally into VS Code
 ```
+
+Release builds run in GitHub Actions (`.github/workflows/release.yml`): every push and pull request runs the JS tests and Rust tests on macOS, Windows and Linux and compiles the SwiftUI app; a `v*` tag (which must match `package.json`'s version) additionally builds the VSIX with a pinned `@vscode/vsce` and the Tauri installers, verifies every asset exists, and only then publishes the GitHub Release.
 
 To publish to VS Code Marketplace or Open VSX:
 1. Set your `publisher` ID and `repository` URL in `package.json`.

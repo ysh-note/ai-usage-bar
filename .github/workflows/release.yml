@@ -1,114 +1,281 @@
-name: Build & Release (macOS · Windows · Linux · VSIX)
+name: CI & Release (VSIX · macOS · Windows · Linux)
+
+# Test gates run on every push to main, every pull request and manual runs.
+# Release builds run on `v*` tags (and manual runs, without publishing).
+# Publishing happens only on `v*` tags, only after every gate and build has passed,
+# and only once every expected asset exists: a draft release is created, all assets are
+# uploaded, and only then is the release published.
 
 on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  NODE_VERSION: '20'
+  # Cargo.lock dependencies need Rust >= 1.92; pin an exact toolchain for reproducible builds.
+  RUST_TOOLCHAIN: '1.100.1'
+  VSCE_VERSION: '4.1.1'
+  # @vscode/vsce 4.x requires Node >= 22.
+  VSCE_NODE_VERSION: '22'
+  # Must match the `tauri` crate version in desktop-tauri/src-tauri/Cargo.lock.
+  TAURI_CLI_VERSION: '2.13.0'
+  CARGO_TERM_COLOR: always
 
 jobs:
-  test-and-vsix:
+  # ---------------------------------------------------------------- test gates
+
+  test-js:
+    name: test-js (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm test
+
+  test-rust:
+    name: test-rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: -D warnings
+    defaults:
+      run:
+        working-directory: desktop-tauri/src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (toolchain pinned below)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop-tauri/src-tauri
+
+      - run: cargo check --locked --all-targets
+      - run: cargo test --locked
+
+  build-swift:
+    name: build-swift (macOS SwiftUI app)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: bash desktop/build.sh
+      - name: Check the app bundle
+        run: |
+          test -x desktop/build/QuotaRings.app/Contents/MacOS/QuotaRings
+          test -f desktop/build/QuotaRings.app/Contents/Resources/AppIcon.icns
+          test -f desktop/build/QuotaRings.app/Contents/Resources/helper/package.json
+
+  # ---------------------------------------------------------------- release builds
+
+  build-vsix:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [test-js]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 20
-      - run: npm test
-      - name: Build VSIX
-        run: npx --yes @vscode/vsce package --no-dependencies
-      - uses: actions/upload-artifact@v4
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          name: quotarings-vsix
-          path: '*.vsix'
-      - name: Upload VSIX to GitHub Release
+          node-version: ${{ env.VSCE_NODE_VERSION }}
+
+      - name: Check tag matches package.json version
         if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" *.vsix --clobber
-          else
-            printf '%s\n' \
-              "QuotaRings VS Code / Cursor / Antigravity extension and cross-platform floating desktop widget (macOS, Windows, Linux)." \
-              "" \
-              "> **macOS unsigned app note**: If macOS blocks the app on first launch, run:" \
-              "> \`xattr -cr /Applications/QuotaRings.app\`" > release-notes.md
-            gh release create "$TAG" *.vsix --title "QuotaRings $TAG" --notes-file release-notes.md
+          want="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$want" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version ($want)"
+            exit 1
           fi
 
-  desktop-tauri:
-    needs: test-and-vsix
+      - name: Build VSIX
+        run: npx --yes "@vscode/vsce@${VSCE_VERSION}" package --no-dependencies
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-vsix
+          path: '*.vsix'
+          if-no-files-found: error
+
+  build-desktop:
+    name: build-desktop (${{ matrix.name }})
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [test-js, test-rust]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: '--target universal-apple-darwin'
-            artifact_name: desktop-macos-universal
-          - platform: windows-latest
-            args: ''
-            artifact_name: desktop-windows-x64
-          - platform: ubuntu-22.04
-            args: ''
-            artifact_name: desktop-linux-x64
-
-    runs-on: ${{ matrix.platform }}
+          - name: macos-universal
+            os: macos-latest
+            target: universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust_targets: x86_64-pc-windows-msvc
+          - name: linux-amd64
+            # Oldest supported Ubuntu: AppImage/.deb built here run on newer glibc too.
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            rust_targets: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Linux Tauri dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y \
+            build-essential file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          node-version: ${{ env.NODE_VERSION }}
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (toolchain pinned below)
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop-tauri/src-tauri
+          key: ${{ matrix.target }}
 
-      - name: Install Tauri CLI
-        uses: taiki-e/install-action@v2
-        with:
-          tool: tauri-cli@2
+      - name: Verify Cargo.lock is up to date
+        working-directory: desktop-tauri/src-tauri
+        run: cargo fetch --locked
 
-      - name: Build Tauri bundle
+      - name: Build Tauri bundles
         working-directory: desktop-tauri
-        run: cargo tauri build ${{ matrix.args }}
+        shell: bash
+        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --target "${{ matrix.target }}" -- --locked
 
-      - name: Collect installers
+      - name: Collect installers from bundle/
         shell: bash
         run: |
+          set -euo pipefail
+          bundle="desktop-tauri/src-tauri/target/${{ matrix.target }}/release/bundle"
+          test -d "$bundle" || { echo "::error::missing $bundle"; exit 1; }
           mkdir -p release-files
-          find desktop-tauri/src-tauri/target -path "*/bundle/*" -type f \( \
-            -name "*.dmg" -o \
-            -name "*.msi" -o \
-            -name "*-setup.exe" -o \
-            -name "*.AppImage" -o \
-            -name "*.deb" \
+          find "$bundle" -type f \( \
+            -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.AppImage' -o -name '*.deb' \
           \) -exec cp -v {} release-files/ \;
           ls -lh release-files/
+          test -n "$(ls -A release-files)" || { echo "::error::no installers found under $bundle"; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact_name }}
+          name: release-desktop-${{ matrix.name }}
           path: release-files/*
+          if-no-files-found: error
 
-      - name: Upload desktop installers to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  # ---------------------------------------------------------------- publish
+
+  publish:
+    # push of a v* tag only — a manual workflow_dispatch run on a tag must never publish.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test-js, test-rust, build-swift, build-vsix, build-desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify every expected asset exists
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          gh release upload "$TAG" release-files/* --clobber
+          set -euo pipefail
+          ls -lh dist/
+          missing=0
+          for pattern in '*.vsix' '*.dmg' '*-setup.exe' '*.msi' '*.deb' '*.AppImage'; do
+            if compgen -G "dist/$pattern" > /dev/null; then
+              echo "ok: $pattern"
+            else
+              echo "::error::missing release asset matching $pattern"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Create draft release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A draft left behind by an earlier failed run is reused; a published release is never touched.
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ]; then
+              echo "Reusing existing draft release $TAG"
+              exit 0
+            fi
+            echo "::error::release $TAG is already published; bump the version instead of re-releasing"
+            exit 1
+          fi
+          printf '%s\n' \
+            "QuotaRings VS Code / Cursor / Antigravity extension and cross-platform floating desktop widget (macOS, Windows, Linux)." \
+            "" \
+            "> **macOS unsigned app note**: If macOS blocks the app on first launch, run:" \
+            "> \`xattr -cr /Applications/QuotaRings.app\`" > release-notes.md
+          gh release create "$TAG" --draft --verify-tag --title "QuotaRings $TAG" --notes-file release-notes.md
+
+      - name: Upload assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/* --clobber
+
+      - name: Publish release
+        shell: bash
+        run: gh release edit "$TAG" --draft=false

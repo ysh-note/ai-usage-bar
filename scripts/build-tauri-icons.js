@@ -1,19 +1,30 @@
 #!/usr/bin/env node
 'use strict';
-// assets/icon.png 로부터 Tauri v2 용 아이콘(PNG, ICO, ICNS)을 생성한다.
+// Tauri v2 용 아이콘(PNG, ICO, ICNS)을 생성한다.
+// 모든 크기는 scripts/build-icon.js 의 도형에서 직접 렌더링한다(256px PNG 를 업스케일하거나
+// 512px 자리에 256px 파일을 복사하지 않는다).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { renderIconPng, writeIconset } = require('./build-icon');
 
 const ROOT = path.join(__dirname, '..');
-const SRC = path.join(ROOT, 'assets', 'icon.png');
 const OUT = path.join(ROOT, 'desktop-tauri', 'src-tauri', 'icons');
 
-function resizePng(size, dst) {
-  execFileSync('sips', ['-z', String(size), String(size), SRC, '--out', dst], { stdio: 'ignore' });
+// PNG 헤더(IHDR)에서 실제 픽셀 크기를 읽는다.
+function pngSize(buf) {
+  if (buf.length < 24 || buf.toString('ascii', 12, 16) !== 'IHDR') throw new Error('not a PNG');
+  return [buf.readUInt32BE(16), buf.readUInt32BE(20)];
 }
 
+function writePng(file, size) {
+  const buf = renderIconPng(size);
+  const [w, h] = pngSize(buf);
+  if (w !== size || h !== size) throw new Error(`${file}: expected ${size}x${size}, got ${w}x${h}`);
+  fs.writeFileSync(file, buf);
+  return buf;
+}
 // PNG 이미지를 그대로 담는 표준 Windows ICO (16, 32, 48, 256)
 function buildIco(pngBuffers, sizes) {
   const count = pngBuffers.length;
@@ -45,32 +56,26 @@ function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qr-icons-'));
   try {
-    resizePng(32, path.join(OUT, '32x32.png'));
-    resizePng(128, path.join(OUT, '128x128.png'));
-    fs.copyFileSync(SRC, path.join(OUT, '128x128@2x.png'));
-    fs.copyFileSync(SRC, path.join(OUT, 'icon.png'));
+    writePng(path.join(OUT, '32x32.png'), 32);
+    writePng(path.join(OUT, '128x128.png'), 128);
+    writePng(path.join(OUT, '128x128@2x.png'), 256);
+    writePng(path.join(OUT, 'icon.png'), 512);
 
-    // Windows ICO
+    // Windows ICO (16, 32, 48, 256)
     const icoSizes = [16, 32, 48, 256];
-    const icoPngs = icoSizes.map((sz) => {
-      if (sz === 256) return fs.readFileSync(SRC);
-      const f = path.join(tmp, `ico_${sz}.png`);
-      resizePng(sz, f);
-      return fs.readFileSync(f);
-    });
+    const icoPngs = icoSizes.map((sz) => renderIconPng(sz));
     fs.writeFileSync(path.join(OUT, 'icon.ico'), buildIco(icoPngs, icoSizes));
 
-    // macOS ICNS
+    // macOS ICNS: 16 ~ 512@2x(1024) 전부 실제 크기로
     const iconset = path.join(tmp, 'AppIcon.iconset');
-    fs.mkdirSync(iconset);
-    for (const sz of [16, 32, 64, 128, 256]) {
-      resizePng(sz, path.join(iconset, `icon_${sz}x${sz}.png`));
+    writeIconset(iconset);
+    for (const name of fs.readdirSync(iconset)) {
+      const m = /^icon_(\d+)x\d+(@2x)?\.png$/.exec(name);
+      const want = Number(m[1]) * (m[2] ? 2 : 1);
+      const [w, h] = pngSize(fs.readFileSync(path.join(iconset, name)));
+      if (w !== want || h !== want) throw new Error(`${name}: expected ${want}x${want}, got ${w}x${h}`);
     }
-    fs.copyFileSync(path.join(iconset, 'icon_32x32.png'), path.join(iconset, 'icon_16x16@2x.png'));
-    fs.copyFileSync(path.join(iconset, 'icon_64x64.png'), path.join(iconset, 'icon_32x32@2x.png'));
-    fs.copyFileSync(path.join(iconset, 'icon_256x256.png'), path.join(iconset, 'icon_128x128@2x.png'));
-    fs.copyFileSync(SRC, path.join(iconset, 'icon_256x256@2x.png'));
-    execFileSync('iconutil', ['-c', 'icns', iconset, '-o', path.join(OUT, 'icon.icns')]);
+    execFileSync('iconutil', ['-c', 'icns', iconset, '-o', path.join(OUT, 'icon.icns')], { stdio: 'inherit' });
 
     console.log('생성 완료:', fs.readdirSync(OUT).join(', '));
   } finally {

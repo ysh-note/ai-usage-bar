@@ -7,4 +7,5 @@ desktop-tauri/**
 *.vsix
 .vscodeignore
 .gitignore
+.gitattributes
 .DS_Store

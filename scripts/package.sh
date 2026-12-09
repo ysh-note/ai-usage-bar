@@ -1,61 +1,31 @@
 #!/bin/sh
-# 외부 도구 없이 ai-usage-bar.vsix 를 만든다.
+# 외부 도구(vsce) 없이 ai-usage-bar.vsix 를 만든다. (CI 릴리스는 고정 버전 @vscode/vsce 를 쓴다.)
+# 이름·버전·설명·태그·분류와 넣을 파일 목록은 모두 scripts/vsix-manifest.js 가 package.json 에서 읽는다.
+#   VSIX_OUT=경로  출력 파일을 바꾼다(기본: 저장소 루트의 ai-usage-bar.vsix)
 set -eu
 cd "$(dirname "$0")/.."
 
-name=$(node -p "require('./package.json').name")
-version=$(node -p "require('./package.json').version")
-publisher=$(node -p "require('./package.json').publisher")
-engine=$(node -p "require('./package.json').engines.vscode")
-out="$PWD/ai-usage-bar.vsix"
+command -v node >/dev/null 2>&1 || { echo "node 가 필요합니다" >&2; exit 1; }
+command -v zip >/dev/null 2>&1 || { echo "zip 이 필요합니다" >&2; exit 1; }
+
+out="${VSIX_OUT:-$PWD/ai-usage-bar.vsix}"
+case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
+version=$(node scripts/vsix-manifest.js --version)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
 mkdir -p "$stage/extension"
-cp package.json package.nls.json package.nls.ko.json extension.js README.md README.ko.md CHANGELOG.md LICENSE "$stage/extension/"
-cp -R lib bin assets "$stage/extension/"
+for f in $(node scripts/vsix-manifest.js --files); do
+  cp -R "$f" "$stage/extension/"
+done
 
-cat > "$stage/[Content_Types].xml" <<'EOF'
+cat > "$stage/[Content_Types].xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".json" ContentType="application/json"/><Default Extension=".js" ContentType="application/javascript"/><Default Extension=".md" ContentType="text/markdown"/><Default Extension=".ttf" ContentType="application/x-font-ttf"/><Default Extension=".svg" ContentType="image/svg+xml"/><Default Extension=".png" ContentType="image/png"/><Default Extension=".vsixmanifest" ContentType="text/xml"/></Types>
-EOF
+XML
 
-cat > "$stage/extension.vsixmanifest" <<EOF
-<?xml version="1.0" encoding="utf-8"?>
-<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
-  <Metadata>
-    <Identity Language="en-US" Id="$name" Version="$version" Publisher="$publisher"/>
-    <DisplayName>QuotaRings - AI Usage Bar</DisplayName>
-    <Description xml:space="preserve">Display Claude, Codex (GPT), and Antigravity (Gemini) usage limits in the VS Code status bar and Activity Bar</Description>
-    <Tags>ai,usage,claude,codex,gpt,gemini,antigravity,rate limit,quota,status bar</Tags>
-    <Categories>Other,Visualization</Categories>
-    <GalleryFlags>Public</GalleryFlags>
-    <Properties>
-      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="$engine" />
-      <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="" />
-      <Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="" />
-      <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="ui" />
-      <Property Id="Microsoft.VisualStudio.Code.LocalizedLanguages" Value="en,ko" />
-      <Property Id="Microsoft.VisualStudio.Services.Branding.Color" Value="#1c202c" />
-      <Property Id="Microsoft.VisualStudio.Services.Branding.Theme" Value="dark" />
-    </Properties>
-    <License>extension/LICENSE</License>
-    <Icon>extension/assets/icon.png</Icon>
-  </Metadata>
-  <Installation>
-    <InstallationTarget Id="Microsoft.VisualStudio.Code"/>
-  </Installation>
-  <Dependencies/>
-  <Assets>
-    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
-    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
-    <Asset Type="Microsoft.VisualStudio.Services.Content.Changelog" Path="extension/CHANGELOG.md" Addressable="true" />
-    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true" />
-    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/assets/icon.png" Addressable="true" />
-  </Assets>
-</PackageManifest>
-EOF
+node scripts/vsix-manifest.js --manifest > "$stage/extension.vsixmanifest"
 
 rm -f "$out"
 (cd "$stage" && zip -q -r -X "$out" '[Content_Types].xml' extension.vsixmanifest extension)
-echo "만듦: $out"
+echo "만듦: $out (v$version)"

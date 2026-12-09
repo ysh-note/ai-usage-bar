@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Security**: `aiUsage.codexPath` / `aiUsage.agyPath` are now machine-scoped, read only from User settings, validated, and disabled in untrusted workspaces. CLIs are never launched through an unquoted shell; Windows `.cmd`/`.bat` shims run via `cmd.exe /d /s /c` with fully escaped arguments.
+- **Security**: Tooltip links are limited to the extension's own commands and all external text (CLI errors, profile names) is Markdown-escaped.
+- **Claude hook**: Installed to a persistent data folder (`~/.local/share/ai-usage-bar/hook`, `%LOCALAPPDATA%\ai-usage-bar\hook`) with a version marker; old `~/.cache` installs migrate automatically. Only our exact hook path counts as connected, outdated/missing hooks show **Update Hook**, `settings.json` symlinks and permissions are preserved, and backups are written `0600`.
+- **Reliability**: Cross-process lock files and unique atomic writes prevent multiple VS Code windows or Claude sessions from racing; a late failure never overwrites a newer successful snapshot.
+- **Accuracy**: Windows whose reset time has passed are shown as *waiting for a fresh reading* instead of a synthetic 100% left; empty "left" bars show `–` instead of looking exhausted. Errors are stored as codes and shown in your UI language.
+- **Build & release**: CI runs the JS tests and Rust tests on macOS, Windows and Linux and compiles the SwiftUI app on every push and pull request. Tagged releases use least-privilege permissions, SHA-pinned actions, a pinned Rust toolchain, `@vscode/vsce` and Tauri CLI, `--locked` Cargo builds, verify every installer exists, and publish the GitHub Release only after all assets are uploaded to a draft. `npm run package` reads all VSIX metadata from `package.json`; the Codex `clientInfo` version now follows `package.json` / `Cargo.toml` instead of a stale `1.0.0`.
+- **Panel & profiles**: Switching profiles resets settings the profile doesn't define; save/apply results are confirmed by the extension; unsaved edits prompt before switching; open sections, Raw mode and focus survive background refreshes; better screen-reader labels.
+- **Claude hook (Windows)**: The hook command now uses forward-slash paths, so Git Bash no longer strips backslashes from `C:\Users\…`. Commands written by earlier builds, and commands whose Node path no longer exists, show as outdated and are rewritten automatically. `settings.json` changes from the VS Code extension and the desktop app take turns through a lock file and re-check the file just before writing, and a statusLine is only replaced if it is the exact one you approved.
+- **Reliability**: A slow refresh that started earlier can no longer overwrite a newer result from a refresh that started later, and successful refreshes keep unrecognised cache fields. Private files written by the desktop app are created with their final permissions. The macOS app skips individual malformed cache entries instead of dropping the whole provider.
+- **Panel & tooltip**: Edits made while **Apply** is saving are no longer discarded. Tooltips no longer render theme icons, so `$(…)` in external text stays plain text.
+
 ## 1.1.0
 
 - **Status Bar Donut Rings (`ring` / `leftRing`)**: Added 21-step COLR circular donut ring glyphs (`$(aiusage-ring-0)` – `$(aiusage-ring-100)`) to the bundled icon font, taking 1/3 the horizontal space of pill bars.

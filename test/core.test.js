@@ -4,6 +4,13 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+
+// 실제 ~/.cache, ~/.claude, ~/.local/share 를 절대 건드리지 않도록 모듈을 불러오기 전에 격리한다.
+const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-usage-core-'));
+process.env.AI_USAGE_HOME = path.join(SANDBOX, 'home');
+process.env.AI_USAGE_CACHE_DIR = path.join(SANDBOX, 'cache');
+process.env.AI_USAGE_DATA_DIR = path.join(SANDBOX, 'data');
+process.on('exit', () => fs.rmSync(SANDBOX, { recursive: true, force: true }));
 const { render, tokensIn, fmtRel, fmtAgo, ringStep } = require('../lib/format');
 const { parseCodex, parseAgy, mergeClaude, windowName } = require('../lib/providers');
 const {
@@ -101,7 +108,8 @@ test('Claude 병합: 같은 창이면 큰 값, 새 창이면 새 값, 변화 없
 test('pill / leftPill / leftBar: 사용량 막대와 남은 한도 막대가 반대로 동작한다', () => {
   const providers = { codex: { windows: { '5h': { used: 46.6, resetsAt: null } } } };
   assert.strictEqual(render('{codex.5h.pill} {codex.weekly.pill}', providers, NOW, { icons: true }).text, '$(aiusage-pill-47) $(aiusage-pill-0)');
-  assert.strictEqual(render('{codex.5h.leftPill} {codex.weekly.leftPill}', providers, NOW, { icons: true }).text, '$(aiusage-pill-53) $(aiusage-pill-0)');
+  // 값이 없는 "남은" 막대는 빈 막대(=소진) 대신 – 로 표시한다.
+  assert.strictEqual(render('{codex.5h.leftPill} {codex.weekly.leftPill}', providers, NOW, { icons: true }).text, '$(aiusage-pill-53) –');
   assert.strictEqual(render('{codex.5h.pill}', providers, NOW).text, '▰▰▰▰▰▱▱▱▱▱');
   assert.strictEqual(render('{codex.5h.leftPill}', providers, NOW).text, '▰▰▰▰▰▱▱▱▱▱');
   assert.strictEqual(render('{codex.5h.bar} / {codex.5h.leftBar}', { codex: { windows: { '5h': { used: 4, resetsAt: null } } } }, NOW).text, '▱▱▱▱▱ / ▰▰▰▰▰');
@@ -208,7 +216,7 @@ test('claude-setup: 신규 설치, 기존 statusLine 보호·백업 후 교체, 
   const hookScript = path.join(hookDir, 'bin', 'claude-statusline.js');
   const settingsFile = path.join(tmpHome, '.claude', 'settings.json');
   const backupFile = path.join(tmpHome, '.claude', 'settings.json.ai-usage-bar.bak');
-  const opts = { home: tmpHome, hookDir, hookScript, settingsFile, backupFile, nodeBin: '/usr/local/bin/node' };
+  const opts = { home: tmpHome, hookDir, hookScript, settingsFile, backupFile, nodeBin: process.execPath };
   const extRoot = path.join(__dirname, '..');
 
   try {
@@ -270,4 +278,15 @@ test('i18n & NLS: 영어/한국어 키가 완벽히 일치하고 package.json %�
     assert.ok(nlsEn[m[1]], `package.nls.json 에 누락된 키: ${m[1]}`);
     assert.ok(nlsKo[m[1]], `package.nls.ko.json 에 누락된 키: ${m[1]}`);
   }
+});
+
+test('fmtAt: 같은 날은 HH:MM, 다른 날은 M/D HH:MM (로컬 시간, 두 자리 채움)', () => {
+  const { fmtAt } = require('../lib/format');
+  const now = new Date(2026, 11, 9, 8, 30).getTime();
+  assert.strictEqual(fmtAt(new Date(2026, 11, 9, 7, 5).getTime(), now), '07:05');
+  assert.strictEqual(fmtAt(new Date(2026, 11, 9, 23, 59).getTime(), now), '23:59');
+  assert.strictEqual(fmtAt(new Date(2026, 11, 10, 0, 0).getTime(), now), '12/10 00:00');
+  assert.strictEqual(fmtAt(new Date(2027, 0, 2, 9, 7).getTime(), now), '1/2 09:07');
+  // 같은 월·일이라도 해가 다르면 날짜를 붙인다.
+  assert.strictEqual(fmtAt(new Date(2027, 11, 9, 8, 0).getTime(), now), '12/9 08:00');
 });
