@@ -202,7 +202,7 @@ jobs:
           bundle="desktop-tauri/src-tauri/target/${{ matrix.target }}/release/bundle"
           test -d "$bundle" || { echo "::error::missing $bundle"; exit 1; }
           mkdir -p release-files
-          find "$bundle" -type f \( \
+          find "$bundle" -maxdepth 2 -type f ! -name 'linuxdeploy*' \( \
             -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.AppImage' -o -name '*.deb' \
           \) -exec cp -v {} release-files/ \;
           ls -lh release-files/
