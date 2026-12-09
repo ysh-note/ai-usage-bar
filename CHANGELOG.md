@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.1
 
 - **Security**: `aiUsage.codexPath` / `aiUsage.agyPath` are now machine-scoped, read only from User settings, validated, and disabled in untrusted workspaces. CLIs are never launched through an unquoted shell; Windows `.cmd`/`.bat` shims run via `cmd.exe /d /s /c` with fully escaped arguments.
 - **Security**: Tooltip links are limited to the extension's own commands and all external text (CLI errors, profile names) is Markdown-escaped.
