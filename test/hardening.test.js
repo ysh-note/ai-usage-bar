@@ -464,7 +464,8 @@ test('claude-setup: 이름만 같은 사용자 스크립트는 other, 파일이 
   const saved = JSON.parse(fs.readFileSync(opts.settingsFile, 'utf8'));
   assert.strictEqual(saved.theme, 'dark');
   assert.strictEqual(saved.statusLine.padding, 1);
-  assert.ok(saved.statusLine.command.includes(opts.hookScript));
+  const expectedScript = IS_WIN ? opts.hookScript.replace(/\\/g, '/') : opts.hookScript;
+  assert.ok(saved.statusLine.command.includes(expectedScript));
 
   // 현재 위치지만 내용이 다르면(예전 버전) 파일만 다시 복사한다.
   fs.writeFileSync(opts.hookScript, '// @ai-usage-bar-hook-version 1\n');
