@@ -128,11 +128,19 @@ test('release.yml: 최소 권한, 고정된 액션·도구 버전, 자산 확인
   assert.match(wf, /^permissions:\n {2}contents: read$/m);
   const writes = wf.match(/contents: write/g) || [];
   assert.strictEqual(writes.length, 1);
-  const publish = wf.slice(wf.indexOf('\n  publish:'));
+  const publishStart = wf.indexOf('\n  publish:\n');
+  const marketStart = wf.indexOf('\n  publish-marketplace:\n');
+  assert.ok(publishStart > 0 && marketStart > publishStart);
+  const publish = wf.slice(publishStart, marketStart);
+  const market = wf.slice(marketStart);
   assert.ok(publish.includes('contents: write'));
+  assert.ok(!market.includes('contents: write'));
   // 수동 실행(workflow_dispatch)을 태그에서 돌려도 게시되지 않게 push 이벤트까지 요구한다.
   assert.match(publish, /if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/);
   assert.match(publish, /needs: \[test-js, test-rust, build-swift, build-vsix, build-desktop\]/);
+  assert.match(market, /if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\)/);
+  assert.match(market, /needs: \[publish\]/);
+  assert.match(market, /--skip-duplicate/);
 
   // 모든 액션은 커밋 SHA 로 고정
   const uses = [...wf.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1]);
@@ -142,6 +150,7 @@ test('release.yml: 최소 권한, 고정된 액션·도구 버전, 자산 확인
   // 도구 버전 고정 (범위·latest 금지)
   assert.match(wf, /RUST_TOOLCHAIN: '\d+\.\d+\.\d+'/);
   assert.match(wf, /VSCE_VERSION: '\d+\.\d+\.\d+'/);
+  assert.match(wf, /OVSX_VERSION: '\d+\.\d+\.\d+'/);
   const tauriCli = /TAURI_CLI_VERSION: '(\d+\.\d+\.\d+)'/.exec(wf);
   assert.ok(tauriCli);
   // tauri CLI 버전은 Cargo.lock 의 tauri 크레이트와 같아야 한다.
