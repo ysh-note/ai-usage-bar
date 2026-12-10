@@ -172,7 +172,7 @@ test('release.yml: 최소 권한, 고정된 액션·도구 버전, 자산 확인
   assert.ok(wf.includes('bash desktop/build.sh'));
 
   // 모든 자산 확인 → draft 생성 → 업로드 → 게시 순서
-  for (const pat of ["'*.vsix'", "'*.dmg'", "'*-setup.exe'", "'*.msi'", "'*.deb'", "'*.AppImage'"]) assert.ok(publish.includes(pat), pat);
+  for (const pat of ["'*.vsix'", "'*.dmg'", "'*-portable.zip'", "'*.deb'", "'*.AppImage'"]) assert.ok(publish.includes(pat), pat);
   const order = ['Verify every expected asset exists', 'gh release create', 'gh release upload', 'gh release edit "$TAG" --draft=false'].map((s) => publish.indexOf(s));
   assert.ok(order.every((i) => i > 0), JSON.stringify(order));
   assert.deepStrictEqual([...order].sort((a, b) => a - b), order);

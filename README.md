@@ -72,7 +72,7 @@ Use the **Status Bar** tab in the Activity Bar panel for live visual editing, or
 
 ## Cross-Platform Floating Desktop Widget (macOS · Windows · Linux)
 
-Want the concentric 3-ring widget or mini status bar floating in the bottom-right corner of your screen even when VS Code is closed? Download the prebuilt installer for **macOS (`.dmg`)**, **Windows (`.exe` / `.msi`)**, or **Linux (`.AppImage` / `.deb`)** from [GitHub Releases](https://github.com/ysh-note/ai-usage-bar/releases).
+Want the concentric 3-ring widget or mini status bar floating in the bottom-right corner of your screen even when VS Code is closed? Download the prebuilt app for **macOS (`.dmg`)**, **Windows (portable `.zip`, no installer)**, or **Linux (`.AppImage` / `.deb`)** from [GitHub Releases](https://github.com/ysh-note/ai-usage-bar/releases).
 
 - Built with **Tauri v2** (`desktop-tauri/`) — ~5–8 MB native binary. Codex and Antigravity usage is polled directly from Rust, so the app itself **does not need Node.js**; it shares `~/.cache/ai-usage-bar/*.json` (and the same lock files) with the VS Code extension
 - Always-on-top frosted-glass **3-Ring Orb** or **Mini Bar** in the bottom-right corner — freely draggable; **remembers its position** (restored onto a visible screen if your monitor layout changed) and the expanded card size. On Linux Wayland the compositor controls window placement, so position may not be restored there

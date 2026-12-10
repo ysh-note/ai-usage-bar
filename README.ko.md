@@ -36,7 +36,7 @@
 
 ## 크로스플랫폼 우측 하단 플로팅 위젯 (macOS · Windows · Linux)
 
-VS Code를 닫고 있을 때도 화면 오른쪽 아래에 동심원 3중 링 또는 슬림 미니 바를 띄워둘 수 있는 데스크톱 앱입니다. [GitHub Releases](https://github.com/ysh-note/ai-usage-bar/releases)에서 **macOS(`.dmg`) · Windows(`.exe`/`.msi`) · Linux(`.AppImage`/`.deb`)** 설치 파일을 바로 받을 수 있습니다.
+VS Code를 닫고 있을 때도 화면 오른쪽 아래에 동심원 3중 링 또는 슬림 미니 바를 띄워둘 수 있는 데스크톱 앱입니다. [GitHub Releases](https://github.com/ysh-note/ai-usage-bar/releases)에서 **macOS(`.dmg`) · Windows(무설치 `portable.zip`) · Linux(`.AppImage`/`.deb`)** 앱을 바로 받을 수 있습니다.
 
 - **Tauri v2** 기반 (`desktop-tauri/`) — ~5–8 MB 경량 네이티브 앱. Codex·Antigravity 사용량은 Rust 가 직접 조회하므로 **앱 자체는 Node.js 가 필요 없습니다**. VS Code 확장과 `~/.cache/ai-usage-bar/*.json` 캐시(와 같은 잠금 파일)를 공유합니다
 - 화면 우측 하단 반투명 글래스 **3중 링 오브** 또는 **슬림 미니 바** 모드 전환 — 자유 드래그, **위치 기억**(모니터 배치가 바뀌면 보이는 화면 안으로 복원)과 펼친 카드 크기 기억. Linux Wayland 에서는 창 위치를 컴포지터가 정하므로 위치가 복원되지 않을 수 있습니다

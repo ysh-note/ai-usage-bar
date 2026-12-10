@@ -191,12 +191,20 @@ jobs:
         working-directory: desktop-tauri/src-tauri
         run: cargo fetch --locked
 
-      - name: Build Tauri bundles
+      - name: Build Tauri bundles (macOS / Linux)
+        if: runner.os != 'Windows'
         working-directory: desktop-tauri
         shell: bash
         run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --target "${{ matrix.target }}" -- --locked
 
-      - name: Collect installers from bundle/
+      - name: Build Windows portable binary
+        if: runner.os == 'Windows'
+        working-directory: desktop-tauri
+        shell: bash
+        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --no-bundle --target "${{ matrix.target }}" -- --locked
+
+      - name: Collect installers from bundle/ (macOS / Linux)
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
@@ -204,10 +212,24 @@ jobs:
           test -d "$bundle" || { echo "::error::missing $bundle"; exit 1; }
           mkdir -p release-files
           find "$bundle" -maxdepth 2 -type f ! -name 'linuxdeploy*' \( \
-            -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.AppImage' -o -name '*.deb' \
+            -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \
           \) -exec cp -v {} release-files/ \;
           ls -lh release-files/
           test -n "$(ls -A release-files)" || { echo "::error::no installers found under $bundle"; exit 1; }
+
+      - name: Package Windows portable zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = (node -p "require('./package.json').version").Trim()
+          $exe = "desktop-tauri/src-tauri/target/${{ matrix.target }}/release/quotarings-desktop.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          New-Item -ItemType Directory -Force -Path stage, release-files | Out-Null
+          Copy-Item $exe "stage/QuotaRings.exe"
+          $zip = "release-files/QuotaRings_${ver}_x64-portable.zip"
+          Compress-Archive -Path "stage/QuotaRings.exe" -DestinationPath $zip -Force
+          Get-Item $zip | Format-Table Name, Length
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -241,7 +263,7 @@ jobs:
           set -euo pipefail
           ls -lh dist/
           missing=0
-          for pattern in '*.vsix' '*.dmg' '*-setup.exe' '*.msi' '*.deb' '*.AppImage'; do
+          for pattern in '*.vsix' '*.dmg' '*-portable.zip' '*.deb' '*.AppImage'; do
             if compgen -G "dist/$pattern" > /dev/null; then
               echo "ok: $pattern"
             else
