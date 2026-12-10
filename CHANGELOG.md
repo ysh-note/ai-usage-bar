@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+- **Windows portable release**: Replaced the Windows NSIS/MSI installers with a single-file portable archive (`QuotaRings_1.1.2_x64-portable.zip` containing `QuotaRings.exe`, no installation needed).
+- **Claude Code UX hint**: Clarified under **Hook OK** / waiting states across the VS Code panel, tooltips, Tauri & SwiftUI desktop apps, and README that `statusLine` hooks are triggered by the terminal `claude` CLI (not the VS Code Claude sidebar GUI).
+- **Automated marketplace publishing & cleaner releases**: Added automated Open VSX / VS Code Marketplace publishing to `.github/workflows/release.yml` (runs after GitHub Release publication when `OVSX_PAT` / `VSCE_PAT` secrets are set) and excluded helper `linuxdeploy*` AppImages from bundle collection.
+
 ## 1.1.1
 
 - **Security**: `aiUsage.codexPath` / `aiUsage.agyPath` are now machine-scoped, read only from User settings, validated, and disabled in untrusted workspaces. CLIs are never launched through an unquoted shell; Windows `.cmd`/`.bat` shims run via `cmd.exe /d /s /c` with fully escaped arguments.

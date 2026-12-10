@@ -1,6 +1,6 @@
 [package]
 name = "quotarings-desktop"
-version = "1.1.1"
+version = "1.1.2"
 description = "QuotaRings floating AI usage widget for macOS, Windows, and Linux"
 authors = ["ys-dev"]
 license = "MIT"
