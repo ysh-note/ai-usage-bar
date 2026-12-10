@@ -18,6 +18,7 @@
   - **하단바 편집 & 프로필**: 내장 프리셋 14종(쿼터링 도넛 링, 잔여 막대, 아이콘 초간결 등) 원클릭 전환, 속성별 간편 편집기 + 직접입력 모드, 실시간 미리보기, **`사용⇄남음 반전`**
 - **Claude Code 상태줄 원클릭 자동 연결**
   - 액티비티바 Claude 카드의 **Claude 상태줄 자동 연결** 버튼(또는 명령 팔레트 `AI 사용량: Claude Code 상태줄 자동 연결`)을 누르면 확장 업데이트에도 깨지지 않는 영구 사용자 데이터 폴더(`~/.local/share/ai-usage-bar/hook/`, Windows 는 `%LOCALAPPDATA%\ai-usage-bar\hook\`, 예전 `~/.cache` 설치는 자동 이전)로 훅을 설치하고 `~/.claude/settings.json`에 안전하게 연결합니다.
+  - 연결 후 **터미널에서 `claude` CLI를 한 번 실행**해 응답을 받으면 사용량이 자동 수집됩니다(기존에 켜둔 `claude` 세션은 재시작 필요). *참고: VS Code의 Claude 확장 GUI 패널에서는 Claude Code 자체가 `statusLine` 훅을 호출하지 않으므로 터미널 `claude` CLI 실행이 필요합니다.*
 - **에이전트 아이콘 · 도넛 링 · 반전 막대**
   - 상태바 아이콘 폰트(`assets/usage-bars.ttf`): `pill`(사용 막대), `leftPill`(남은 막대), `ring`(사용 도넛 링), `leftRing`(남은 도넛 링), `$(aiusage-claude)`, `$(aiusage-codex)`, `$(aiusage-gemini)`, `$(aiusage-agy3p)`
   - 호버 툴팁 3가지 형태 지원: `bars`(막대), `rings`(도구별 이중 도넛 링), `table`(표)

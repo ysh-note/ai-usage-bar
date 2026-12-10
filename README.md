@@ -35,7 +35,9 @@ Track your **Claude Code**, **Codex (GPT)**, and **Antigravity (Gemini & 3P)** r
 | **Antigravity (Gemini / 3P)** | `agy --log-file <null> usage --json` | Every `aiUsage.refreshSeconds` |
 
 ### Setting up Claude Code
-Open the **AI Usage Bar** icon in the Activity Bar and click **Connect Claude Hook** (or run `AI Usage: Connect Claude Code StatusLine Hook` from the Command Palette). Usage will populate automatically after your next Claude Code response.
+Open the **AI Usage Bar** icon in the Activity Bar and click **Connect Claude Hook** (or run `AI Usage: Connect Claude Code StatusLine Hook` from the Command Palette). Then **start `claude` CLI in a terminal** and send a prompt once — usage populates automatically on each terminal CLI response.
+
+> **Note:** Claude Code only triggers `statusLine` hooks from the **terminal `claude` CLI** (not from the VS Code Claude Code sidebar GUI), and an already-open `claude` terminal session needs to be restarted once after connecting the hook.
 
 ## Customizing the Status Bar
 
