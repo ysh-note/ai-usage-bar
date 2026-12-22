@@ -59,15 +59,28 @@ button, select, input {
   padding: 0 12px;
   cursor: grab;
   white-space: nowrap;
+  overflow: hidden;
 }
 .minibar-shell:hover { border-color: rgba(255, 255, 255, 0.36); }
 .minibar-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
 }
-.minibar-name { font-size: 11px; color: rgba(255, 255, 255, 0.72); font-weight: 500; }
+.minibar-item > svg, .minibar-pct { flex-shrink: 0; }
+/* Sizes and gaps are also used by MINIBAR / minibarWidth() in app.js. */
+.minibar-name {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .minibar-pct { font-size: 12px; font-weight: 700; }
+.minibar-shell.size-S .minibar-name { font-size: 9.5px; }
+.minibar-shell.size-S .minibar-pct { font-size: 10px; }
 
 /* Expanded Card */
 .card-shell {
@@ -183,30 +196,43 @@ button, select, input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  flex-wrap: wrap; /* narrow card: the value moves to its own line */
+  gap: 0 4px;
   font-size: 11.5px;
+  white-space: nowrap;
 }
 .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-.hero-left { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
-.hero-right { display: inline-flex; align-items: baseline; gap: 5px; }
+.hero-left { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; min-width: 0; max-width: 100%; }
+.hero-left > .muted { flex-shrink: 0; }
+.hero-name, .prov-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hero-right { display: inline-flex; align-items: baseline; gap: 5px; margin-left: auto; }
 .muted { color: rgba(255, 255, 255, 0.5); font-size: 10px; }
 
 .prov-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.prov-title { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 11.5px; }
+.prov-head > .muted { flex-shrink: 0; white-space: nowrap; }
+/* When the badge does not fit next to the name it wraps below instead of squeezing it. */
+.prov-title { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-width: 0; font-weight: 600; font-size: 11.5px; }
+.prov-main { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .badge {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 9.5px;
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.09);
   color: rgba(255, 255, 255, 0.65);
 }
-.win-top { display: flex; justify-content: space-between; font-size: 10.5px; margin-bottom: 3px; }
+.win-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 6px; font-size: 10.5px; margin-bottom: 3px; }
+.win-top > :last-child { margin-left: auto; text-align: right; }
 .track { height: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.13); overflow: hidden; }
 .fill { height: 100%; border-radius: 99px; transition: width 0.25s ease; }
 
 /* Customize Controls */
 .sec-label { font-size: 11px; font-weight: 600; color: rgba(255, 255, 255, 0.72); }
-.row-between { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 6px; }
 .chip-row { display: flex; gap: 4px; flex-wrap: wrap; }
 .chip {
   border: none;
@@ -238,6 +264,7 @@ button, select, input {
   font-size: 11px;
   color: #fff;
   flex: 1;
+  min-width: 0;
 }
 .sel option { background: #161b26; color: #fff; }
 .swatches { display: flex; gap: 5px; padding-left: 48px; }

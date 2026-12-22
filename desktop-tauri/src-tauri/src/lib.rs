@@ -16,6 +16,14 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime,
 use window_state::{Anchor, Rect};
 
 const DEFAULT_COMPACT: f64 = 98.0;
+/// Smallest usable size of the expanded card.
+const EXPANDED_MIN: (f64, f64) = (280.0, 320.0);
+
+/// Minimum window size per mode. Set at runtime because a static `minWidth` in tauri.conf.json
+/// would also keep the compact orb from shrinking.
+fn min_window_size(expanded: bool) -> Option<LogicalSize<f64>> {
+    expanded.then(|| LogicalSize::new(EXPANDED_MIN.0, EXPANDED_MIN.1))
+}
 
 struct AppState {
     expanded: AtomicBool,
@@ -107,13 +115,20 @@ fn save_position<R: Runtime>(win: &tauri::Window<R>) -> Result<(), String> {
     window_state::save(&file, anchor).map_err(|e| e.to_string())
 }
 
-fn resize_keeping_bottom_right(win: &WebviewWindow, new_w: f64, new_h: f64, resizable: bool, can_position: bool) {
+fn resize_keeping_bottom_right(win: &WebviewWindow, new_w: f64, new_h: f64, expanded: bool, can_position: bool) {
     let scale = win.scale_factor().unwrap_or(1.0);
     let old_pos = win.outer_position().ok();
     let old_size = win.outer_size().ok();
 
-    let _ = win.set_resizable(resizable);
+    let _ = win.set_resizable(expanded);
+    // Lift the minimum before shrinking, and apply it only once the window is large enough.
+    if !expanded {
+        let _ = win.set_min_size(min_window_size(false));
+    }
     let _ = win.set_size(LogicalSize::new(new_w, new_h));
+    if expanded {
+        let _ = win.set_min_size(min_window_size(true));
+    }
     if !can_position {
         return;
     }
@@ -157,9 +172,10 @@ fn load_usage() -> UsageSnapshot {
 }
 
 #[tauri::command]
-async fn refresh_usage(force: bool, min_interval_ms: Option<f64>) -> UsageSnapshot {
+async fn refresh_usage(force: bool, min_interval_ms: Option<f64>, claude_cli_poll: Option<bool>) -> UsageSnapshot {
     let interval = min_interval_ms.unwrap_or(50_000.0) as i64;
-    tauri::async_runtime::spawn_blocking(move || providers::refresh_all(force, interval))
+    let claude_cli_poll = claude_cli_poll.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || providers::refresh_all(force, interval, claude_cli_poll))
         .await
         .unwrap_or_else(|_| providers::load_all())
 }
@@ -208,8 +224,8 @@ fn set_window_mode(window: WebviewWindow, state: tauri::State<'_, AppState>, exp
 
 #[tauri::command]
 fn resize_by_delta(window: WebviewWindow, width: f64, height: f64) {
-    let w = width.clamp(280.0, 560.0);
-    let h = height.clamp(320.0, 860.0);
+    let w = width.clamp(EXPANDED_MIN.0, 560.0);
+    let h = height.clamp(EXPANDED_MIN.1, 860.0);
     let _ = window.set_size(LogicalSize::new(w, h));
 }
 
@@ -217,6 +233,7 @@ fn resize_by_delta(window: WebviewWindow, width: f64, height: f64) {
 fn reset_position(window: WebviewWindow, state: tauri::State<'_, AppState>, width: f64, height: f64) {
     state.expanded.store(false, Ordering::SeqCst);
     let _ = window.set_resizable(false);
+    let _ = window.set_min_size(min_window_size(false));
     let _ = window.set_size(LogicalSize::new(width, height));
     if !state.wayland {
         let win = window.as_ref().window();

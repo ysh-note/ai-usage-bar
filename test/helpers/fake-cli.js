@@ -9,7 +9,11 @@ const path = require('node:path');
 
 const IS_WIN = process.platform === 'win32';
 
-function makeFakeCli(dir, name, body) {
+// 가짜 claude 는 `--version` 에 답하고 본문을 실행하지 않는다. version: null 이면 답하지 않는다.
+function makeFakeCli(dir, name, body, { version = '2.1.354' } = {}) {
+  if (name === 'claude' && version) {
+    body = `if (process.argv.length === 3 && process.argv[2] === '--version') { require('fs').writeSync(1, ${JSON.stringify(`${version} (Claude Code)\n`)}); process.exit(0); }\n${body}`;
+  }
   fs.mkdirSync(dir, { recursive: true });
   if (IS_WIN) {
     const js = path.join(dir, `${name}.js`);

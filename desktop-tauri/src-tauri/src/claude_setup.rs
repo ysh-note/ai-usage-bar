@@ -6,8 +6,10 @@
 //! * POSIX:   `$XDG_DATA_HOME/ai-usage-bar/hook` (default `~/.local/share/ai-usage-bar/hook`)
 //! * Windows: `%LOCALAPPDATA%\ai-usage-bar\hook`
 //! * Tests / overrides: `AI_USAGE_DATA_DIR`, `AI_USAGE_HOME`
+//!
+//! Claude Code's own settings folder is `$CLAUDE_CONFIG_DIR`, or `~/.claude` when unset.
 
-use crate::providers::{acquire_lock, cache_dir, home_dir, resolve_bin, write_atomic, LOCK_TTL};
+use crate::providers::{acquire_lock, cache_dir, claude_config_dir, home_dir, resolve_bin, write_atomic, LOCK_TTL};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::env;
@@ -17,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 /// Must equal `HOOK_VERSION` in lib/claude-setup.js and the marker in the embedded script.
-pub const HOOK_VERSION: u32 = 2;
+pub const HOOK_VERSION: u32 = 3;
 const HOOK_MARKER: &str = "@ai-usage-bar-hook-version";
 
 /// `(subdir, file name, contents)` — same set as `HOOK_FILES` in lib/claude-setup.js.
@@ -41,11 +43,11 @@ pub struct HookPaths {
 }
 
 impl HookPaths {
-    pub fn new(home: &Path, data_dir: &Path, legacy_cache_dir: &Path) -> Self {
+    pub fn new(claude_dir: &Path, data_dir: &Path, legacy_cache_dir: &Path) -> Self {
         let hook_dir = data_dir.join("hook");
         Self {
-            settings_file: home.join(".claude").join("settings.json"),
-            backup_file: home.join(".claude").join("settings.json.ai-usage-bar.bak"),
+            settings_file: claude_dir.join("settings.json"),
+            backup_file: claude_dir.join("settings.json.ai-usage-bar.bak"),
             hook_script: hook_dir.join("bin").join("claude-statusline.js"),
             settings_lock: data_dir.join("claude-settings.lock"),
             hook_dir,
@@ -57,7 +59,7 @@ impl HookPaths {
     }
 
     pub fn default_paths() -> Self {
-        Self::new(&home_dir(), &data_dir(), &cache_dir())
+        Self::new(&claude_config_dir(), &data_dir(), &cache_dir())
     }
 }
 
@@ -287,9 +289,24 @@ fn is_absolute_for(p: &str, windows: bool) -> bool {
 }
 
 /// The command's Node binary is an absolute path that no longer exists (nvm cleanup,
-/// reinstall…). Bare names such as `node` are resolved through PATH and not checked.
+/// reinstall…). Bare names are handled by [`bare_node_missing`].
 pub fn node_bin_missing(node: &str, windows: bool) -> bool {
     is_absolute_for(node, windows) && !Path::new(node).is_file()
+}
+
+/// The command just says `node`, but no such executable can be found anywhere we look.
+fn bare_node_missing(node: &str, windows: bool) -> bool {
+    windows == cfg!(windows) && !node.contains(['/', '\\']) && resolve_bin(node).is_none()
+}
+
+/// The entry script requires the other files, so the hook only works when all of them exist.
+fn hook_files_missing(hook_dir: &Path) -> bool {
+    HOOK_FILES.iter().any(|(sub, name, _)| !hook_dir.join(sub).join(name).exists())
+}
+
+/// A complete hook installed by a newer app. It is kept instead of being downgraded.
+fn has_newer_hook(paths: &HookPaths) -> bool {
+    read_hook_version(&paths.hook_script).is_some_and(|v| v > HOOK_VERSION) && !hook_files_missing(&paths.hook_dir)
 }
 
 pub fn parse_hook_version(text: &str) -> Option<u32> {
@@ -348,7 +365,8 @@ fn status_line_command(data: &Map<String, Value>) -> Option<String> {
 /// Same fields and status values as `getClaudeHookStatus` in lib/claude-setup.js:
 /// `not_configured | invalid_json | invalid_shape | other | missing | outdated | connected`.
 /// `outdated` also covers a command that must be rewritten (`needsRewrite`: old Windows
-/// backslash form; `nodeMissing`: the command's absolute Node path is gone).
+/// backslash form; `nodeMissing`: the command's Node cannot be found) and an incomplete install
+/// (`filesMissing`). A hook installed by a newer app counts as `connected`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HookStatus {
@@ -361,6 +379,7 @@ pub struct HookStatus {
     pub hook_version: u32,
     pub needs_rewrite: bool,
     pub node_missing: bool,
+    pub files_missing: bool,
 }
 
 pub fn get_status(paths: &HookPaths, windows: bool) -> HookStatus {
@@ -380,6 +399,7 @@ fn classify_settings(settings: &Settings, paths: &HookPaths, windows: bool) -> H
         hook_version: HOOK_VERSION,
         needs_rewrite: false,
         node_missing: false,
+        files_missing: false,
     };
     let data = match settings {
         Settings::Missing => return st,
@@ -405,14 +425,15 @@ fn classify_settings(settings: &Settings, paths: &HookPaths, windows: bool) -> H
     };
     st.legacy = legacy;
     st.needs_rewrite = m.needs_rewrite;
-    st.node_missing = node_bin_missing(&m.node, windows);
+    st.node_missing = node_bin_missing(&m.node, windows) || bare_node_missing(&m.node, windows);
     if !script.exists() {
         st.status = "missing";
         return st;
     }
     st.installed_version = read_hook_version(&script);
-    let stale = legacy || st.needs_rewrite || st.node_missing || st.installed_version != Some(HOOK_VERSION);
-    st.status = if stale { "outdated" } else { "connected" };
+    st.files_missing = !legacy && hook_files_missing(&paths.hook_dir);
+    let old = st.installed_version.is_none_or(|v| v < HOOK_VERSION);
+    st.status = if legacy || st.needs_rewrite || st.node_missing || st.files_missing || old { "outdated" } else { "connected" };
     st
 }
 
@@ -473,8 +494,9 @@ const SETTINGS_LOCK_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) 
 ///   start of this call). If settings.json now holds a different foreign command, that one was
 ///   never approved → `has_other` again, nothing written.
 ///
-/// The read-classify-write runs under `settings_lock`, re-reading and re-classifying the file
-/// inside the lock so a concurrent change is never overwritten without a backup.
+/// Everything that writes runs under `settings_lock`: the hook files (so two apps never leave a
+/// mix of versions) and settings.json, which is re-read and re-classified inside the lock so a
+/// concurrent change is never overwritten without a backup.
 pub fn install(paths: &HookPaths, overwrite: bool, expected_command: Option<&str>, node_bin: &str, windows: bool) -> InstallResult {
     let fail = |reason: &'static str, message: Option<String>| InstallResult {
         ok: false,
@@ -498,7 +520,6 @@ pub fn install(paths: &HookPaths, overwrite: bool, expected_command: Option<&str
         Err(e) => return fail("unsafe_path", Some(e)),
     };
     let run = || -> io::Result<InstallResult> {
-        copy_hook_files(&paths.hook_dir)?;
         let Some(_lock) = acquire_lock(&paths.settings_lock, LOCK_TTL, SETTINGS_LOCK_WAIT)? else {
             return Ok(fail(
                 "write_failed",
@@ -513,6 +534,9 @@ pub fn install(paths: &HookPaths, overwrite: bool, expected_command: Option<&str
         }
         if fresh.status == "other" && !authorized(&fresh) {
             return Ok(has_other(&fresh));
+        }
+        if !has_newer_hook(paths) {
+            copy_hook_files(&paths.hook_dir)?;
         }
         let (mut data, raw, exists) = match settings {
             Settings::Ok { data, raw } => (data, raw, true),
@@ -554,7 +578,7 @@ mod tests {
     use serde_json::json;
 
     fn paths(d: &TempDir) -> HookPaths {
-        HookPaths::new(&d.path().join("home"), &d.path().join("data"), &d.path().join("cache"))
+        HookPaths::new(&d.path().join("home").join(".claude"),&d.path().join("data"), &d.path().join("cache"))
     }
 
     fn write_settings_json(p: &HookPaths, v: &str) {
@@ -605,7 +629,7 @@ mod tests {
 
     #[test]
     fn data_dir_layout() {
-        let p = HookPaths::new(Path::new("/h"), Path::new("/h/.local/share/ai-usage-bar"), Path::new("/h/.cache/ai-usage-bar"));
+        let p = HookPaths::new(Path::new("/h/.claude"),Path::new("/h/.local/share/ai-usage-bar"), Path::new("/h/.cache/ai-usage-bar"));
         assert_eq!(p.hook_script, PathBuf::from("/h/.local/share/ai-usage-bar/hook/bin/claude-statusline.js"));
         assert_eq!(p.settings_file, PathBuf::from("/h/.claude/settings.json"));
         assert_eq!(p.legacy_hook_scripts[0], PathBuf::from("/h/.cache/ai-usage-bar/hook/bin/claude-statusline.js"));
@@ -739,7 +763,7 @@ mod tests {
     #[test]
     fn windows_paths_new_form_current_old_backslash_form_rewritten() {
         let p = HookPaths::new(
-            Path::new(r"C:\Users\ys"),
+            Path::new(r"C:\Users\ys\.claude"),
             Path::new(r"C:\Users\ys\AppData\Local\ai-usage-bar"),
             Path::new(r"C:\Users\ys\.cache\ai-usage-bar"),
         );
@@ -791,13 +815,55 @@ mod tests {
             let st = get_status(&p, false);
             assert_eq!((st.status, st.node_missing, st.legacy), ("outdated", true, false));
         }
-        // a bare name is resolved through PATH and not checked
+        // a bare name counts only if it can actually be found (POSIX rules on a POSIX host)
         write_settings_json(&p, &command_json(&format!("node {script}")));
         let st = get_status(&p, false);
-        assert_eq!((st.status, st.node_missing), ("connected", false));
+        let missing = !cfg!(windows) && resolve_bin("node").is_none();
+        assert_eq!((st.status, st.node_missing), (if missing { "outdated" } else { "connected" }, missing));
+        assert!(bare_node_missing("no-such-node-binary", cfg!(windows)));
+        assert!(!bare_node_missing("/no/such/node", cfg!(windows)), "absolute paths are checked elsewhere");
         // reinstalling with a real node fixes it
         assert!(install(&p, false, None, &node, false).ok);
         assert_eq!(get_status(&p, false).status, "connected");
+    }
+
+    #[test]
+    fn missing_dependency_files_are_outdated_and_newer_hooks_are_kept() {
+        let d = TempDir::new("hookfiles");
+        let p = paths(&d);
+        let node = fake_node(&d);
+        assert!(install(&p, false, None, &node, false).ok);
+        for (sub, name, contents) in HOOK_FILES.iter().skip(1) {
+            let f = p.hook_dir.join(sub).join(name);
+            fs::remove_file(&f).unwrap();
+            let st = get_status(&p, false);
+            assert_eq!((st.status, st.files_missing), ("outdated", true), "{name}");
+            assert!(install(&p, false, None, &node, false).ok);
+            assert_eq!(fs::read_to_string(&f).unwrap(), *contents);
+        }
+
+        // a complete hook from a newer app is connected and never downgraded
+        let newer = format!("// {HOOK_MARKER} {}\n", HOOK_VERSION + 1);
+        fs::write(&p.hook_script, &newer).unwrap();
+        let st = get_status(&p, false);
+        assert_eq!((st.status, st.installed_version), ("connected", Some(HOOK_VERSION + 1)));
+        assert!(install(&p, false, None, &node, false).ok);
+        assert_eq!(fs::read_to_string(&p.hook_script).unwrap(), newer);
+        // …unless it is broken
+        fs::remove_file(p.hook_dir.join("lib").join("format.js")).unwrap();
+        assert!(install(&p, false, None, &node, false).ok);
+        assert_eq!(get_status(&p, false).installed_version, Some(HOOK_VERSION));
+    }
+
+    #[test]
+    fn hook_files_are_not_copied_without_the_lock() {
+        let d = TempDir::new("hooklock");
+        let p = paths(&d);
+        let held = crate::providers::try_acquire_lock(&p.settings_lock, LOCK_TTL).unwrap().expect("lock");
+        let r = install(&p, false, None, &fake_node(&d), false);
+        assert_eq!((r.ok, r.reason), (false, Some("write_failed")));
+        assert!(!p.hook_dir.exists());
+        drop(held);
     }
 
     #[test]

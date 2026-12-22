@@ -51,7 +51,10 @@
       "description": "In untrusted workspaces, custom CLI executable path overrides are disabled.",
       "restrictedConfigurations": [
         "aiUsage.codexPath",
-        "aiUsage.agyPath"
+        "aiUsage.agyPath",
+        "aiUsage.claudePath",
+        "aiUsage.claudeCliPoll",
+        "aiUsage.claudeRefreshSeconds"
       ]
     }
   },
@@ -264,6 +267,25 @@
           "default": "",
           "scope": "machine",
           "description": "%cfg.agyPath.desc%"
+        },
+        "aiUsage.claudePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "%cfg.claudePath.desc%"
+        },
+        "aiUsage.claudeCliPoll": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "%cfg.claudeCliPoll.desc%"
+        },
+        "aiUsage.claudeRefreshSeconds": {
+          "type": "number",
+          "default": 300,
+          "minimum": 120,
+          "scope": "machine",
+          "description": "%cfg.claudeRefreshSeconds.desc%"
         },
         "aiUsage.clickAction": {
           "type": "string",

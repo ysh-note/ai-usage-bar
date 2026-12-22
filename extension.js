@@ -23,7 +23,9 @@ const pkg = require('./package.json');
 
 const PROVIDER_ORDER = ['claude', 'codex', 'gemini', 'agy3p'];
 const SOURCE_LABELS = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
-const CLI_NAMES = { codex: 'codex', agy: 'agy' };
+const CLI_NAMES = { claude: 'claude', codex: 'codex', agy: 'agy' };
+// Claude 를 자동 조회하지 않을 때, 마지막 갱신이 이보다 오래되면 패널에 알린다.
+const CLAUDE_OLD_DATA_MS = 15 * 60000;
 const WINDOW_ORDER = ['5h', 'daily', 'weekly'];
 const DEFAULT_BAR_COLOR = '#4f9cf9';
 const CLICK_COMMANDS = {
@@ -125,6 +127,16 @@ function activate(context) {
     return typeof v === 'string' ? v.trim() : '';
   }
 
+  // Claude 자동 조회 설정도 사용자(전역) 값만 쓴다. 워크스페이스가 사용자의 끔 설정을 되살리지 못하게 한다.
+  function userValue(key) {
+    const c = cfg();
+    const info = typeof c.inspect === 'function' ? c.inspect(key) : null;
+    if (!info) return undefined;
+    return info.globalValue !== undefined ? info.globalValue : info.defaultValue;
+  }
+
+  const claudePollOn = () => userValue('claudeCliPoll') !== false;
+
   function thresholds() {
     const c = cfg();
     return normalizeThresholds(c.get('warnAt'), c.get('dangerAt'));
@@ -140,6 +152,12 @@ function activate(context) {
     const set = new Set();
     for (const id of usedProviderIds()) set.add(sourceOf(id));
     return SOURCES.filter((s) => set.has(s));
+  }
+
+  // 설정만이 아니라 지금 실제로 Claude 를 자동 조회하는지: 하단바 대상이고 CLI 가 있으며 구버전 차단이 아니어야 한다.
+  function claudePollActive(state) {
+    const src = state.sources.claude;
+    return Boolean(claudePollOn() && neededSources().includes('claude') && !src.notInstalled && !src.blocked);
   }
 
   function readSpecs() {
@@ -296,7 +314,7 @@ function activate(context) {
               used: row.used === null ? null : isLeftMode ? 100 - row.used : row.used,
               color: typeof colors[row.name] === 'string' ? colors[row.name] : DEFAULT_BAR_COLOR,
               reset: row.stale ? S.staleShort : rel,
-              resetLabel: row.stale ? S.staleNote : rel ? fmt(S.inRel, { rel }) : '',
+              resetLabel: row.stale ? S.staleShort : rel ? fmt(S.inRel, { rel }) : '',
             };
           }),
         })),
@@ -324,7 +342,7 @@ function activate(context) {
       }
     }
     if (needed.includes('claude') && !state.sources.claude.fetchedAt) {
-      md.appendMarkdown(`\n${escMd(S.claudeHintTooltip)}\n`);
+      md.appendMarkdown(`\n${escMd(claudePollActive(state) ? S.claudeHintTooltipPoll : S.claudeHintTooltip)}\n`);
     }
     md.appendMarkdown(
       `\n[${escMd(S.linkRefresh)}](command:aiUsage.refresh) · [${escMd(S.linkPanel)}](command:aiUsage.openPanel) · [${escMd(S.linkProfiles)}](command:aiUsage.switchProfile) · [${escMd(S.linkSettings)}](command:aiUsage.openSettings)`
@@ -352,6 +370,7 @@ function activate(context) {
     let maxProviderLabel = '';
     let nextResetMs = null;
     let nextResetProvider = '';
+    const pollActive = claudePollActive(state);
 
     const providers = allIds.map((id) => {
       const p = state.providers[id] || null;
@@ -401,10 +420,13 @@ function activate(context) {
         group: (p && p.group) || null,
         inStatusBar: usedIds.has(id),
         notInstalled: Boolean(srcInfo.notInstalled),
+        blocked: Boolean(srcInfo.blocked),
         fetchedAt: srcInfo.fetchedAt,
         fetchedAgo: srcInfo.fetchedAt ? fmtAgo(now - srcInfo.fetchedAt, lang) : srcInfo.notInstalled ? S.notInstalledShort : S.noRecord,
         error: hasError ? errorText(S, srcInfo.errorCode, srcInfo.error) : null,
         errorCode: srcInfo.errorCode || null,
+        // 훅 연결 여부와 별개인 "데이터가 오래됨" 표시. 자동 조회를 하지 않을 때만 안내한다.
+        dataOld: src === 'claude' && !pollActive && Boolean(srcInfo.fetchedAt) && now - srcInfo.fetchedAt >= CLAUDE_OLD_DATA_MS,
         windows,
       };
     });
@@ -415,6 +437,8 @@ function activate(context) {
       now,
       refreshing,
       claudeHook,
+      claudeCliPoll: claudePollOn(),
+      claudePollActive: pollActive,
       providers,
       rawProviders: state.providers,
       workspaceOverrides: workspaceOverrides(),
@@ -460,16 +484,19 @@ function activate(context) {
   }
 
   // ---------- 새로고침(요청 합치기) ----------
-  // 새로고침 중에 들어온 요청은 버리지 않고 하나로 합쳐(force 는 OR, 대상 source 는 합집합) 끝난 뒤 이어서 실행한다.
+  // 새로고침 중에 들어온 요청은 버리지 않고 하나로 합쳐(대상 source 는 합집합, force·manual 은 요청한 source 에만) 끝난 뒤 이어서 실행한다.
   let pendingRefresh = null;
   let draining = false;
 
   function mergeRefreshRequests(a, b) {
     if (!a) return b;
     return {
-      force: a.force || b.force,
       needed: a.needed || b.needed,
+      forceNeeded: a.forceNeeded || b.forceNeeded,
+      manualNeeded: a.manualNeeded || b.manualNeeded,
       extra: new Set([...a.extra, ...b.extra]),
+      forceSources: new Set([...a.forceSources, ...b.forceSources]),
+      manualSources: new Set([...a.manualSources, ...b.manualSources]),
       waiters: [...a.waiters, ...b.waiters],
     };
   }
@@ -477,24 +504,30 @@ function activate(context) {
   async function runRefresh(req) {
     const c = cfg();
     const opts = {
-      force: req.force,
       refreshMs: Math.max(15, numOr(c.get('refreshSeconds'), 60)) * 1000,
-      bins: { codex: machinePath('codexPath'), agy: machinePath('agyPath') },
+      claudeCliPoll: claudePollOn(),
+      claudeRefreshMs: Math.max(120, numOr(userValue('claudeRefreshSeconds'), 300)) * 1000,
+      bins: { codex: machinePath('codexPath'), agy: machinePath('agyPath'), claude: machinePath('claudePath') },
     };
-    const wanted = new Set([...(req.needed ? neededSources() : []), ...req.extra]);
+    // 사용자가 직접 누르지 않은 강제 조회(워크스페이스 신뢰 등)에서는 Claude 의 조회 간격·대기를 건너뛰지 않는다.
+    const needed = req.needed ? neededSources() : [];
+    const forced = new Set([...(req.forceNeeded ? needed : []), ...req.forceSources]);
+    const manual = new Set([...(req.manualNeeded ? needed : []), ...req.manualSources]);
+    const optsFor = (s) => ({ ...opts, force: (s === 'claude' ? manual : forced).has(s) });
+    const wanted = new Set([...needed, ...req.extra]);
     const sources = SOURCES.filter((s) => wanted.has(s));
     const run = async () => {
       // 모듈 객체를 통해 부른다(테스트에서 바꿔 끼울 수 있게).
       await Promise.all(
         sources.map((s) =>
-          providersLib.refreshSource(s, opts).catch((e) => {
+          providersLib.refreshSource(s, optsFor(s)).catch((e) => {
             log(`refresh ${s} failed: ${(e && e.message) || e}`);
             return false;
           })
         )
       );
     };
-    if (req.force && typeof vscode.window.withProgress === 'function' && vscode.ProgressLocation) {
+    if (forced.size && typeof vscode.window.withProgress === 'function' && vscode.ProgressLocation) {
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: S.refreshingProgress }, run);
     } else {
       await run();
@@ -527,12 +560,17 @@ function activate(context) {
     });
   }
 
-  function refresh(force, targetSources) {
+  function refresh(force, targetSources, { manual = Boolean(force) } = {}) {
     return new Promise((resolve) => {
+      const needed = !Array.isArray(targetSources);
+      const extra = new Set(needed ? [] : targetSources.filter((s) => SOURCES.includes(s)));
       pendingRefresh = mergeRefreshRequests(pendingRefresh, {
-        force: Boolean(force),
-        needed: !Array.isArray(targetSources),
-        extra: new Set(Array.isArray(targetSources) ? targetSources.filter((s) => SOURCES.includes(s)) : []),
+        needed,
+        forceNeeded: needed && Boolean(force),
+        manualNeeded: needed && Boolean(force) && manual,
+        extra,
+        forceSources: new Set(force ? extra : []),
+        manualSources: new Set(force && manual ? extra : []),
         waiters: [resolve],
       });
       kickRefresh();
@@ -548,7 +586,7 @@ function activate(context) {
       if (typeof vscode.window.showWarningMessage !== 'function') return { ok: false, cancelled: true };
       const cmd = String(res.existingCommand || '');
       const choice = await vscode.window.showWarningMessage(
-        fmt(S.claudeSetupConfirmOther, { cmd: cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd }),
+        fmt(S.claudeSetupConfirmOther, { file: res.settingsFile || '~/.claude/settings.json', cmd: cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd }),
         { modal: true },
         S.claudeSetupReplaceBtn
       );
@@ -556,11 +594,12 @@ function activate(context) {
       res = installClaudeHook(extensionRoot, { overwrite: true, expectedCommand: res.existingCommand });
     }
     if (!res.ok) {
+      const file = res.settingsFile || '~/.claude/settings.json';
       const message =
         res.reason === 'invalid_json'
-          ? S.claudeSetupInvalidJson
+          ? fmt(S.claudeSetupInvalidJson, { file })
           : res.reason === 'invalid_shape'
-            ? S.claudeSetupInvalidShape
+            ? fmt(S.claudeSetupInvalidShape, { file })
             : fmt(S.claudeSetupFailed, { error: res.message || res.reason || '' });
       log(`claude hook setup failed: ${res.reason} ${res.message || ''}`);
       if (typeof vscode.window.showErrorMessage === 'function') vscode.window.showErrorMessage(message);
@@ -744,8 +783,10 @@ function activate(context) {
           const next = [...readSpecs(), ...add];
           await applySettingsPatch(next, null);
           rebuildItems();
-          refresh(true, [sourceOf(msg.providerId)]);
-          return { ok: true };
+          // 항목 추가는 새로고침 요청이 아니므로 Claude 의 자동 조회 끄기·429 대기를 건너뛰지 않는다.
+          refresh(true, [sourceOf(msg.providerId)], { manual: false });
+          // 웹뷰가 저장하지 않은 초안에도 같은 항목을 넣을 수 있게 알려 준다.
+          return { ok: true, added: normalizeItems(add) };
         }
         case 'openSettings':
           vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${extensionId}`);
@@ -815,7 +856,7 @@ function activate(context) {
     vscode.window.onDidChangeActiveColorTheme(() => paint()),
     // 워크스페이스를 신뢰하면 그때부터 지정한 실행 파일 경로를 쓸 수 있으므로 바로 다시 조회한다.
     ...(typeof vscode.workspace.onDidGrantWorkspaceTrust === 'function'
-      ? [vscode.workspace.onDidGrantWorkspaceTrust(() => refresh(true))]
+      ? [vscode.workspace.onDidGrantWorkspaceTrust(() => refresh(true, undefined, { manual: false }))]
       : []),
     {
       dispose() {

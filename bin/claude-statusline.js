@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// @ai-usage-bar-hook-version 2
+// @ai-usage-bar-hook-version 3
 // Claude Code 상태줄 스크립트.
 // Claude Code 가 stdin 으로 넘겨 주는 JSON 에서 rate_limits 를 꺼내
 // ~/.cache/ai-usage-bar/claude.json 에 저장하고(VS Code 확장이 읽는다), 한 줄 요약을 출력한다.
@@ -24,7 +24,8 @@ process.stdin.on('end', () => {
   try {
     const data = JSON.parse(input || '{}');
     // 세션의 첫 응답 전에는 rate_limits 가 없다. 그때는 기존 파일을 건드리지 않는다.
-    if (data && typeof data === 'object' && data.rate_limits) updateClaudeCache(data.rate_limits, now);
+    // AI_USAGE_BAR_NO_HOOK: 우리가 직접 띄운 claude 조회(fetchClaude) 안에서 불렸다. 되풀이되지 않게 쓰지 않는다.
+    if (data && typeof data === 'object' && data.rate_limits && !process.env.AI_USAGE_BAR_NO_HOOK) updateClaudeCache(data.rate_limits, now);
   } catch (e) {
     // 입력이 이상하거나 저장에 실패해도 상태줄은 마지막으로 아는 값으로 그린다.
     if (process.env.AI_USAGE_DEBUG) process.stderr.write(`ai-usage-bar: ${(e && e.message) || e}\n`);

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Claude usage without the hook**: Claude usage is now read by running the official `claude` CLI (`claude -p '/usage' --output-format json --no-session-persistence`) every 5 minutes, in the VS Code extension and both desktop apps. It spends no model tokens and reads no login tokens or cookies. The `statusLine` hook is now optional and adds instant updates after each terminal response; for each window, the newer reading wins.
+- **Safeguards**: A `claude` version that would treat `/usage` as a normal prompt is detected and not run automatically again until the CLI changes. Automatic checks pause for 15 minutes after a rate limit (429). Both cases have their own message in English and Korean.
+- **New settings**: `aiUsage.claudePath`, `aiUsage.claudeCliPoll` (default on) and `aiUsage.claudeRefreshSeconds` (default 300, minimum 120). The desktop apps have a **Claude CLI Auto-Poll (5m)** switch in **Customize**.
+- **Narrow layouts**: The mini bar window is now wide enough for three slots at 100%, with smaller text at size `S`. In narrow cards, long names are shortened and plan badges and reset times move to a second line instead of overlapping.
+- **Claude hook**: `CLAUDE_CONFIG_DIR` is respected. A hook with missing files, or whose `node` can no longer be found, shows as outdated, and a newer hook installed by another app is never downgraded. The macOS app now replaces only the exact `statusLine` command you approved and asks again if it changed in the meantime.
+- **Desktop apps**: The macOS app refreshes only the sources that are due, reports a failed refresh helper, and respects `AI_USAGE_CACHE_DIR` / `AI_USAGE_HOME`. The Tauri app's expanded card can no longer be resized below 280×320.
+
 ## 1.1.2
 
 - **Windows portable release**: Replaced the Windows NSIS/MSI installers with a single-file portable archive (`QuotaRings_1.1.2_x64-portable.zip` containing `QuotaRings.exe`, no installation needed).

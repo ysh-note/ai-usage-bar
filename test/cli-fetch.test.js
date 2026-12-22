@@ -307,10 +307,11 @@ test('resolveBin: 직접 지정한 경로는 검증을 통과해야만 쓰고, P
 
 // ---------- refreshSource ----------
 
-test('refreshSource: claude·알 수 없는 source 는 조회하지 않는다', async () => {
+test('refreshSource: 알 수 없는 source 와 자동 조회를 끈 claude 는 조회하지 않는다', async () => {
   resetCache();
-  assert.strictEqual(await refreshSource('claude', { force: true }), false);
-  assert.strictEqual(await refreshSource('nope', { force: true }), false);
+  const mustNotResolve = () => assert.fail('CLI 를 찾으면 안 된다');
+  assert.strictEqual(await refreshSource('claude', { claudeCliPoll: false, resolveBin: mustNotResolve }), false);
+  assert.strictEqual(await refreshSource('nope', { force: true, resolveBin: mustNotResolve }), false);
   assert.deepStrictEqual(fs.readdirSync(process.env.AI_USAGE_CACHE_DIR), []);
 });
 

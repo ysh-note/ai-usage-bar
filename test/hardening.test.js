@@ -61,9 +61,13 @@ test('package.json: 실행 파일 경로는 machine 범위이고 신뢰하지 �
   const props = pkg.contributes.configuration.properties;
   assert.strictEqual(props['aiUsage.codexPath'].scope, 'machine');
   assert.strictEqual(props['aiUsage.agyPath'].scope, 'machine');
+  assert.strictEqual(props['aiUsage.claudePath'].scope, 'machine');
+  assert.strictEqual(props['aiUsage.claudeCliPoll'].default, true);
+  assert.strictEqual(props['aiUsage.claudeRefreshSeconds'].default, 300);
+  assert.strictEqual(props['aiUsage.claudeRefreshSeconds'].minimum, 120);
   const untrusted = pkg.capabilities.untrustedWorkspaces;
   assert.strictEqual(untrusted.supported, 'limited');
-  assert.deepStrictEqual(untrusted.restrictedConfigurations.sort(), ['aiUsage.agyPath', 'aiUsage.codexPath']);
+  assert.deepStrictEqual([...untrusted.restrictedConfigurations].sort(), ['aiUsage.agyPath', 'aiUsage.claudeCliPoll', 'aiUsage.claudePath', 'aiUsage.claudeRefreshSeconds', 'aiUsage.codexPath']);
 });
 
 // ---------- 캐시 경로·원자적 쓰기·잠금 ----------
@@ -222,7 +226,12 @@ test('mergeClaude: 값이 같아도 1분마다 fetchedAt 갱신, 리셋/TTL 이 
   // 사용률은 0~100 으로 자른다.
   const clamped = mergeClaude(null, { seven_day: { used_percentage: 130, resets_at: reset } }, NOW);
   assert.strictEqual(clamped.providers.claude.windows.weekly.used, 100);
-  assert.strictEqual(mergeClaude([], null, NOW).providers.claude.windows && true, true);
+  // 채택할 창이 없으면 갱신으로 치지 않는다(허위 "방금 갱신" 방지).
+  assert.strictEqual(mergeClaude([], null, NOW), null);
+  assert.strictEqual(mergeClaude(first, {}, NOW + 5 * 60000), null);
+  assert.strictEqual(mergeClaude(first, { five_hour: { used_percentage: 'x' } }, NOW + 5 * 60000), null);
+  // 옛 값이라 버린 관측도 fetchedAt 을 새로 고치지 않는다.
+  assert.strictEqual(mergeClaude(first, { five_hour: { used_percentage: 10, resets_at: reset } }, NOW + 5 * 60000), null);
 });
 
 function runStatusline(input, env = {}) {
@@ -625,6 +634,87 @@ test('claude-setup: 잠금 안에서 다시 분류 — 승인 뒤 바뀐 다른 
   // 승인 명령을 따로 주지 않으면 호출 시점에 확인한 명령을 승인한 것으로 본다(이전 동작과 같음).
   writeSettings(opts, { statusLine: { type: 'command', command: 'echo third' } });
   assert.strictEqual(setup.installClaudeHook(ROOT, { ...opts, overwrite: true }).ok, true);
+});
+
+test('claude-setup: CLAUDE_CONFIG_DIR 은 AI_USAGE_HOME 이 없을 때만 따른다', () => {
+  const { claudeConfigDir, claudeConfigFile } = providers;
+  const dir = path.join(SANDBOX, 'custom-claude');
+  assert.strictEqual(claudeConfigDir({ CLAUDE_CONFIG_DIR: dir }), dir);
+  assert.strictEqual(claudeConfigFile({ CLAUDE_CONFIG_DIR: dir }), path.join(dir, '.claude.json'));
+  assert.strictEqual(claudeConfigDir({ CLAUDE_CONFIG_DIR: dir, AI_USAGE_HOME: '/h' }), path.join('/h', '.claude'));
+  assert.strictEqual(claudeConfigFile({ AI_USAGE_HOME: '/h' }), path.join('/h', '.claude.json'));
+  assert.strictEqual(claudeConfigFile({ AI_USAGE_CLAUDE_CONFIG_FILE: '/x/c.json', AI_USAGE_HOME: '/h' }), '/x/c.json');
+
+  const savedHome = process.env.AI_USAGE_HOME;
+  const savedDir = process.env.CLAUDE_CONFIG_DIR;
+  try {
+    delete process.env.AI_USAGE_HOME;
+    process.env.CLAUDE_CONFIG_DIR = dir;
+    assert.strictEqual(setup.defaultPaths().settingsFile, path.join(dir, 'settings.json'));
+    assert.strictEqual(setup.defaultPaths().backupFile, path.join(dir, 'settings.json.ai-usage-bar.bak'));
+  } finally {
+    process.env.AI_USAGE_HOME = savedHome;
+    if (savedDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = savedDir;
+  }
+});
+
+test('claude-setup: 딸린 파일이 빠지면 연결됨이 아니고 ensure 가 채우며, 더 새 버전의 훅은 되돌리지 않는다', () => {
+  const opts = hookOpts('hook-files');
+  assert.strictEqual(setup.installClaudeHook(ROOT, opts).ok, true);
+  if (!IS_WIN) assert.strictEqual(fs.statSync(opts.settingsFile).mode & 0o777, 0o600, '새 settings.json 은 0600');
+  const lib = path.join(opts.hookDir, 'lib', 'format.js');
+  fs.rmSync(lib);
+  const st = setup.getClaudeHookStatus(opts);
+  assert.strictEqual(st.status, 'outdated');
+  assert.strictEqual(st.filesMissing, true);
+  assert.strictEqual(setup.ensureClaudeHookCurrent(ROOT, opts).updated, true);
+  assert.ok(fs.existsSync(lib));
+  assert.strictEqual(setup.getClaudeHookStatus(opts).status, 'connected');
+
+  // 더 새 앱이 설치한 훅: 연결됨으로 보고, ensure 도 install 도 파일을 덮어쓰지 않는다.
+  const newer = `// @ai-usage-bar-hook-version ${setup.HOOK_VERSION + 1}\n`;
+  fs.writeFileSync(opts.hookScript, newer);
+  assert.strictEqual(setup.getClaudeHookStatus(opts).status, 'connected');
+  assert.strictEqual(setup.ensureClaudeHookCurrent(ROOT, opts).updated, false);
+  assert.strictEqual(setup.installClaudeHook(ROOT, opts).ok, true);
+  assert.strictEqual(fs.readFileSync(opts.hookScript, 'utf8'), newer);
+
+  // 버전 표시가 없으면 예전 것으로 본다. 잠금을 못 잡으면 파일을 건드리지 않는다.
+  fs.writeFileSync(opts.hookScript, '// no marker\n');
+  assert.strictEqual(setup.getClaudeHookStatus(opts).status, 'outdated');
+  const release = tryAcquireLock(path.join(path.dirname(opts.hookDir), 'claude-settings.lock'));
+  try {
+    const res = setup.ensureClaudeHookCurrent(ROOT, { ...opts, lockTimeoutMs: 30 });
+    assert.strictEqual(res.updated, false);
+    assert.match(res.error, /locked/);
+    assert.strictEqual(fs.readFileSync(opts.hookScript, 'utf8'), '// no marker\n');
+  } finally {
+    release();
+  }
+});
+
+test('claude-setup: 이름만 적힌 node 를 어디에서도 찾을 수 없으면 outdated 로 본다', { skip: IS_WIN }, () => {
+  const opts = hookOpts('hook-bare-node');
+  assert.strictEqual(setup.installClaudeHook(ROOT, opts).ok, true);
+  writeSettings(opts, { statusLine: { type: 'command', command: setup.buildHookCommand('node', opts.hookScript) } });
+  const empty = freshDir('empty-bin');
+  const savedPath = process.env.PATH;
+  const realStat = fs.statSync;
+  try {
+    // 흔한 설치 위치(/opt/homebrew/bin 등)에 진짜 node 가 있어도 없는 것처럼 보이게 한다.
+    process.env.PATH = empty;
+    fs.statSync = (p, ...rest) => {
+      if (path.basename(String(p)) === 'node') throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+      return realStat(p, ...rest);
+    };
+    const st = setup.getClaudeHookStatus(opts);
+    assert.strictEqual(st.status, 'outdated');
+    assert.strictEqual(st.nodeMissing, true);
+  } finally {
+    fs.statSync = realStat;
+    process.env.PATH = savedPath;
+  }
 });
 
 // ---------- 항목 빌더 ----------

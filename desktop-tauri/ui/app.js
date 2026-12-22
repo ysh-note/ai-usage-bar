@@ -33,6 +33,8 @@
       ago: '{t} ago',
       noData: 'no data',
       waitingClaude: 'Run `claude` in a terminal once to collect usage (the Claude GUI extension does not trigger statusLine hooks).',
+      waitingClaudePoll: 'Usage is read automatically through the claude CLI and will appear shortly.',
+      claudeNoCli: 'The claude CLI was not found, so usage cannot be read automatically. Install Claude Code to start.',
       noCache: 'No cached data yet',
       stale: 'reset passed, waiting for a fresh reading',
       staleShort: 'waiting',
@@ -49,6 +51,8 @@
         parse_error: 'Could not read CLI output',
         no_data: 'CLI returned no usage data',
         write_error: 'Could not save usage cache',
+        rate_limited: 'Too many requests; automatic checks pause for a while',
+        unsupported_cli: 'This claude CLI version cannot report usage without spending tokens; update Claude Code',
         unknown: 'Error',
       },
       hookConnect: 'Connect Claude Code',
@@ -59,13 +63,15 @@
         missing: 'The Claude Code hook script is missing.',
         outdated: 'The installed Claude Code hook is outdated.',
         other: 'Claude Code already uses another status line.',
-        invalid_json: '~/.claude/settings.json could not be read. Fix it manually first.',
-        invalid_shape: '~/.claude/settings.json is not a JSON object. Fix it manually first.',
+        invalid_json: '{file} could not be read. Fix it manually first.',
+        invalid_shape: '{file} is not a JSON object. Fix it manually first.',
       },
+      hookOptional: 'Optional: connect the Claude Code status-line hook for instant updates after each response.',
+      hookPollNote: 'Usage is still read automatically through the claude CLI.',
       hookConfirm: 'Replace the existing statusLine? A backup is saved as settings.json.ai-usage-bar.bak.',
       replace: 'Replace',
       cancel: 'Cancel',
-      hookDone: 'Connected. Run `claude` in a terminal once to collect usage (GUI extension does not trigger statusLine hooks).',
+      hookDone: 'Connected. Usage now also updates right after each response from `claude` in a terminal (the GUI extension does not trigger statusLine hooks).',
       hookFailed: 'Could not connect the hook: {e}',
       hookReasons: {
         unsafe_path: 'the hook path contains characters that cannot be quoted safely',
@@ -94,6 +100,8 @@
       warnLabel: 'Warn threshold (%)',
       dangerLabel: 'Danger threshold (%)',
       refreshEvery: 'Refresh',
+      claudePoll: 'Claude CLI Auto-Poll (5m)',
+      claudePollNote: 'Runs `claude -p /usage` every 5 minutes. No model tokens are spent.',
       language: 'Language',
       auto: 'Auto',
       resetAll: 'Reset All to Defaults',
@@ -117,6 +125,8 @@
       ago: '{t} 전',
       noData: '데이터 없음',
       waitingClaude: '터미널에서 `claude` CLI를 한 번 실행해 응답을 받으면 수집됩니다 (GUI 확장에서는 훅이 호출되지 않습니다).',
+      waitingClaudePoll: '사용량은 claude CLI로 자동 조회하며 곧 표시됩니다.',
+      claudeNoCli: 'claude CLI를 찾을 수 없어 자동 조회할 수 없습니다. Claude Code를 설치하면 시작됩니다.',
       noCache: '아직 저장된 데이터 없음',
       stale: '리셋 시각이 지나 새 값을 기다리는 중',
       staleShort: '대기',
@@ -133,6 +143,8 @@
         parse_error: 'CLI 출력을 읽지 못함',
         no_data: 'CLI 가 사용량을 돌려주지 않음',
         write_error: '사용량 캐시 저장 실패',
+        rate_limited: '요청이 너무 많아 자동 조회를 잠시 쉽니다',
+        unsupported_cli: '이 claude CLI 버전은 토큰을 쓰지 않고 사용량을 조회할 수 없습니다. Claude Code를 업데이트하세요',
         unknown: '오류',
       },
       hookConnect: 'Claude Code 연결',
@@ -143,13 +155,15 @@
         missing: 'Claude Code 훅 스크립트가 없습니다.',
         outdated: '설치된 Claude Code 훅이 오래되었습니다.',
         other: 'Claude Code에 다른 상태줄이 이미 설정되어 있습니다.',
-        invalid_json: '~/.claude/settings.json 을 읽을 수 없습니다. 먼저 직접 고쳐 주세요.',
-        invalid_shape: '~/.claude/settings.json 이 JSON 객체가 아닙니다. 먼저 직접 고쳐 주세요.',
+        invalid_json: '{file} 을 읽을 수 없습니다. 먼저 직접 고쳐 주세요.',
+        invalid_shape: '{file} 이 JSON 객체가 아닙니다. 먼저 직접 고쳐 주세요.',
       },
+      hookOptional: '선택 사항: Claude Code 상태줄 훅을 연결하면 응답할 때마다 바로 갱신됩니다.',
+      hookPollNote: '사용량은 claude CLI로 계속 자동 조회합니다.',
       hookConfirm: '기존 statusLine 을 바꿀까요? 백업은 settings.json.ai-usage-bar.bak 에 저장됩니다.',
       replace: '바꾸기',
       cancel: '취소',
-      hookDone: '연결했습니다. 터미널에서 `claude` CLI를 한 번 실행해 응답을 받으면 수집됩니다 (GUI 확장은 훅 미호출).',
+      hookDone: '연결했습니다. 이제 터미널의 `claude` CLI가 응답할 때마다 사용량이 바로 갱신됩니다 (GUI 확장은 훅 미호출).',
       hookFailed: '훅을 연결하지 못했습니다: {e}',
       hookReasons: {
         unsafe_path: '훅 경로에 안전하게 인용할 수 없는 문자가 있습니다',
@@ -178,6 +192,8 @@
       warnLabel: '주의 기준 (%)',
       dangerLabel: '위험 기준 (%)',
       refreshEvery: '새로고침',
+      claudePoll: 'Claude CLI 자동 조회(5분)',
+      claudePollNote: '5분마다 `claude -p /usage` 를 실행합니다. 모델 토큰은 쓰지 않습니다.',
       language: '언어',
       auto: '자동',
       resetAll: '모두 기본값으로',
@@ -203,7 +219,8 @@
     const label = code ? table[code] || table.unknown : '';
     const extra = typeof detail === 'string' ? detail.trim() : '';
     if (!label) return extra;
-    if (!extra || code === 'timeout' || code === 'not_installed') return label;
+    // These labels say everything; the English detail would only repeat them.
+    if (!extra || ['timeout', 'not_installed', 'rate_limited', 'unsupported_cli'].includes(code)) return label;
     return `${label}: ${extra}`;
   }
 
@@ -270,6 +287,7 @@
       warnAt: num(saved.warnAt, 70),
       dangerAt: num(saved.dangerAt, 90),
       refreshSeconds: REFRESH_CHOICES.includes(saved.refreshSeconds) ? saved.refreshSeconds : 60,
+      claudeCliPoll: saved.claudeCliPoll !== false,
       alwaysOnTop: saved.alwaysOnTop !== undefined ? !!saved.alwaysOnTop : true,
       isPinned: !!saved.isPinned,
       expW: clamp(num(saved.expW, 326), 280, 560),
@@ -382,17 +400,51 @@
     return fallback;
   }
 
+  // Whether Claude is actually being polled now, not just switched on: the CLI must exist and not
+  // be blocked (a version that would spend tokens).
+  function claudePollActive() {
+    const src = state.snapshot.sources.claude || {};
+    return state.cfg.claudeCliPoll && !src.notInstalled && !src.blocked;
+  }
+
+  // Mini bar metrics per size. Font sizes and gaps must match the .minibar-* rules in style.css.
+  const MINIBAR = {
+    S: { per: 82, h: 46, ring: 13, name: 9.5, pct: 10 },
+    M: { per: 94, h: 52, ring: 15, name: 11, pct: 12 },
+    L: { per: 106, h: 58, ring: 17, name: 11, pct: 12 },
+  };
+
+  let measureCtx = null;
+  function textWidth(text, px, weight) {
+    if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+    if (!measureCtx) return text.length * px * 0.65;
+    measureCtx.font = `${weight} ${px}px ${getComputedStyle(document.body).fontFamily}`;
+    return measureCtx.measureText(text).width;
+  }
+
+  // Window width that fits every slot at "100%", so nothing is cut off whatever the values are.
+  function minibarWidth() {
+    const m = MINIBAR[state.cfg.orbSize];
+    const slots = activeSlots();
+    const items = slots.map((slot) => {
+      const res = resolveSlot(slot);
+      const tag = res && res.fallback ? 2 + textWidth(winTag(res.name), 9, 500) : 0;
+      return m.ring + 4 + textWidth(SHORT_NAMES[slot.provider] || slot.provider, m.name, 500) + tag + 4 + textWidth('100%', m.pct, 700) + 1;
+    });
+    if (state.error) items.push(textWidth('!', 12, 700) + 1);
+    const content = items.reduce((a, b) => a + b, 0) + 10 * Math.max(0, items.length - 1);
+    // + shell padding (24), border (2.2) and #root padding (12)
+    return Math.max(Math.max(1, slots.length) * m.per + 34, Math.ceil(content + 39));
+  }
+
   function compactDimensions() {
     const sz = state.cfg.orbSize;
-    if (state.cfg.compactStyle === 'bar') {
-      const cnt = Math.max(1, activeSlots().length);
-      const per = sz === 'S' ? 82 : sz === 'M' ? 94 : 106;
-      const h = sz === 'S' ? 46 : sz === 'M' ? 52 : 58;
-      return { w: cnt * per + 34, h };
-    }
+    if (state.cfg.compactStyle === 'bar') return { w: minibarWidth(), h: MINIBAR[sz].h };
     const d = sz === 'S' ? 76 : sz === 'M' ? 98 : 124;
     return { w: d, h: d };
   }
+
+  let compactWidth = 0; // last width sent to the backend
 
   async function syncWindowSize() {
     try {
@@ -400,6 +452,7 @@
         await invoke('set_window_mode', { expanded: true, width: state.cfg.expW, height: state.cfg.expH });
       } else {
         const { w, h } = compactDimensions();
+        compactWidth = w;
         await invoke('set_window_mode', { expanded: false, width: w, height: h });
       }
     } catch (e) {
@@ -481,7 +534,7 @@
     const label = `${S().orbLabel} ${summary}${state.error ? ` — ${state.error}` : ''}`;
     const a11y = `id="compact-surface" role="button" tabindex="0" aria-label="${esc(label)}" title="${esc(state.error || summary)}"`;
     if (state.cfg.compactStyle === 'bar') {
-      const ringSz = state.cfg.orbSize === 'S' ? 13 : state.cfg.orbSize === 'M' ? 15 : 17;
+      const ringSz = MINIBAR[state.cfg.orbSize].ring;
       const items = activeSlots()
         .map((slot) => {
           const res = resolveSlot(slot);
@@ -493,7 +546,7 @@
         })
         .join('');
       const err = state.error ? '<span class="minibar-err" aria-hidden="true">!</span>' : '';
-      return `<div class="minibar-shell" ${a11y} style="${opStyle}">${items}${err}</div>`;
+      return `<div class="minibar-shell size-${state.cfg.orbSize}" ${a11y} style="${opStyle}">${items}${err}</div>`;
     }
 
     const ringSz = state.cfg.orbSize === 'S' ? 50 : state.cfg.orbSize === 'M' ? 66 : 88;
@@ -514,7 +567,9 @@
       ? `<div class="${state.hookMsg.ok ? 'ok-line' : 'err-line'}" role="status">${esc(state.hookMsg.text)}</div>`
       : '';
     if (!h || h.status === 'connected') return msg;
-    const hint = s.hookHint[h.status] || '';
+    // With auto-poll running the hook is optional; any other hook state does not stop collection.
+    let hint = fmt(s.hookHint[h.status] || '', { file: h.settingsFile || '~/.claude/settings.json' });
+    if (claudePollActive()) hint = h.status === 'not_configured' ? s.hookOptional : `${hint} ${s.hookPollNote}`.trim();
     if (h.status === 'invalid_json' || h.status === 'invalid_shape') {
       return `<div class="hook-box"><div class="muted-line">${esc(hint)}</div>${msg}</div>`;
     }
@@ -538,6 +593,12 @@
       ${msg}</div>`;
   }
 
+  function claudeWaitingText(meta) {
+    const s = S();
+    if (claudePollActive()) return s.waitingClaudePoll;
+    return state.cfg.claudeCliPoll && meta.notInstalled ? s.claudeNoCli : s.waitingClaude;
+  }
+
   function renderDetailsTab() {
     const s = S();
     const now = Date.now();
@@ -551,7 +612,7 @@
         const title = res && res.fallback ? ` title="${esc(fmt(s.fallbackTitle, { wanted: winLabel(slot.window), actual: winLabel(res.name) }))}"` : '';
         const reset = win && win.resetsAt && !win.stale ? fmtAt(win.resetsAt, now) : win && win.stale ? s.staleShort : '';
         return `<div class="hero-row"${title}>
-          <span class="hero-left"><span class="dot" style="background:${esc(col)}"></span>${esc(SHORT_NAMES[slot.provider] || slot.provider)} <span class="muted">(${esc(winTag(tagName))}${res && res.fallback ? '*' : ''})</span></span>
+          <span class="hero-left"><span class="dot" style="background:${esc(col)}"></span><span class="hero-name">${esc(SHORT_NAMES[slot.provider] || slot.provider)}</span> <span class="muted">(${esc(winTag(tagName))}${res && res.fallback ? '*' : ''})</span></span>
           <span class="hero-right"><strong style="color:${pct !== null ? esc(col) : 'rgba(255,255,255,0.4)'}">${pct !== null ? Math.round(pct) + '%' : '–'}</strong>${reset ? `<span class="muted">${esc(reset)}</span>` : ''}</span>
         </div>`;
       })
@@ -566,7 +627,7 @@
       if (!winKeys.length && meta.notInstalled && id !== 'claude') return '';
       if (!winKeys.length && id === 'agy3p') return '';
 
-      const badge = p && (p.plan || p.group) ? `<span class="badge">${esc(p.plan || p.group)}</span>` : '';
+      const badge = p && (p.plan || p.group) ? `<span class="badge" title="${esc(p.plan || p.group)}">${esc(p.plan || p.group)}</span>` : '';
       const ago = meta.fetchedAt ? fmtAgo(now - meta.fetchedAt) : s.noData;
       const accent = ACCENTS[id] || '#4f9cf9';
       const errText = meta.errorCode || meta.error ? errorText(meta.errorCode, meta.error) : '';
@@ -574,7 +635,7 @@
       if (!winKeys.length) {
         body = errText
           ? `<div class="err-line">${esc(errText)}</div>`
-          : `<div class="muted-line">${esc(id === 'claude' ? s.waitingClaude : s.noCache)}</div>`;
+          : `<div class="muted-line">${esc(id === 'claude' ? claudeWaitingText(meta) : s.noCache)}</div>`;
       } else {
         body = winKeys
           .map((wk) => {
@@ -598,7 +659,7 @@
       }
       const hookBox = id === 'claude' ? renderHookBox() : '';
       return `<div class="box">
-        <div class="prov-head"><span class="prov-title"><span class="dot" style="background:${accent}"></span>${esc(FULL_NAMES[id] || id)} ${badge}</span><span class="muted">${esc(ago)}</span></div>
+        <div class="prov-head"><span class="prov-title"><span class="prov-main" title="${esc(FULL_NAMES[id] || id)}"><span class="dot" style="background:${accent}"></span><span class="prov-name">${esc(FULL_NAMES[id] || id)}</span></span>${badge}</span><span class="muted">${esc(ago)}</span></div>
         ${body}${hookBox}
       </div>`;
     }).join('');
@@ -698,6 +759,11 @@
             ${REFRESH_CHOICES.map((sec) => chip(c.refreshSeconds === sec, `data-action="set-refresh" data-val="${sec}"`, `${sec}s`)).join('')}
           </div>
         </div>
+        <div class="row-between">
+          <span>${esc(s.claudePoll)}</span>
+          ${chip(c.claudeCliPoll, `data-action="toggle-claude-poll" aria-label="${esc(s.claudePoll)}"`, c.claudeCliPoll ? s.on : s.off)}
+        </div>
+        <div class="note">${esc(s.claudePollNote)}</div>
         <div class="row-between">
           <span>${esc(s.language)}</span>
           <div class="chip-row">
@@ -831,6 +897,8 @@
     }
     if (!state.expanded) {
       render();
+      // A slot switched to a fallback window (extra tag) or an error mark appeared.
+      if (compactWidth && compactDimensions().w !== compactWidth) syncWindowSize();
       return;
     }
     patchStatus();
@@ -1003,6 +1071,12 @@
       saveCfg();
       invoke('set_always_on_top', { enabled: state.cfg.alwaysOnTop }).catch(noop);
       render();
+    } else if (act === 'toggle-claude-poll') {
+      state.cfg.claudeCliPoll = !state.cfg.claudeCliPoll;
+      saveCfg();
+      restartRefreshLoop();
+      render();
+      if (state.cfg.claudeCliPoll) doRefresh(false);
     } else if (act === 'set-refresh') {
       state.cfg.refreshSeconds = Number(btn.dataset.val);
       saveCfg();
@@ -1126,8 +1200,9 @@
         if (state.hook) state.hook = { ...state.hook, status: 'other', command: res.existingCommand || state.hook.command };
       } else {
         const reason = res && res.reason;
+        const file = (res && res.settingsFile) || '~/.claude/settings.json';
         const text =
-          (reason && (s.hookHint[reason] || s.hookReasons[reason])) || (res && res.message) || reason || 'unknown';
+          (reason && (fmt(s.hookHint[reason] || '', { file }) || s.hookReasons[reason])) || (res && res.message) || reason || 'unknown';
         state.hookMsg = { ok: false, text: fmt(s.hookFailed, { e: res && res.message && reason !== 'unsafe_path' ? `${text} (${res.message})` : text }) };
       }
     } catch (e) {
@@ -1146,6 +1221,7 @@
       state.snapshot = await invoke('refresh_usage', {
         force: !!force,
         minIntervalMs: Math.max(15, state.cfg.refreshSeconds - 10) * 1000,
+        claudeCliPoll: state.cfg.claudeCliPoll,
       });
       state.loaded = true;
       state.error = null;
@@ -1160,7 +1236,10 @@
   let refreshTimer = null;
   function restartRefreshLoop() {
     clearInterval(refreshTimer);
-    refreshTimer = setInterval(() => doRefresh(false), Math.max(15, state.cfg.refreshSeconds) * 1000);
+    // Claude has its own 5-minute interval, so look at least once a minute while it is polled.
+    // The backend skips every source whose interval has not elapsed.
+    const every = Math.max(15, state.cfg.claudeCliPoll ? Math.min(60, state.cfg.refreshSeconds) : state.cfg.refreshSeconds);
+    refreshTimer = setInterval(() => doRefresh(false), every * 1000);
   }
 
   if (typeof listen === 'function') {

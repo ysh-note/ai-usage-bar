@@ -329,7 +329,11 @@ test('escMd: 마크다운 특수문자와 줄바꿈을 모두 무력화한다', 
 });
 
 test('실행 파일 경로는 전역(사용자) 설정만 쓰고 워크스페이스 값은 무시한다', async () => {
-  const env = makeMockEnv({ codexPath: '/global/codex' }, 'ko', { codexPath: '/workspace/evil', agyPath: '/workspace/evil-agy' });
+  const env = makeMockEnv({ codexPath: '/global/codex', claudeRefreshSeconds: 5 }, 'ko', {
+    codexPath: '/workspace/evil',
+    agyPath: '/workspace/evil-agy',
+    claudePath: '/workspace/evil-claude',
+  });
   const calls = [];
   await runWithEnv(
     env,
@@ -339,6 +343,9 @@ test('실행 파일 경로는 전역(사용자) 설정만 쓰고 워크스페이
       for (const c of calls) {
         assert.strictEqual(c.opts.bins.codex, '/global/codex');
         assert.strictEqual(c.opts.bins.agy, '');
+        assert.strictEqual(c.opts.bins.claude, '');
+        assert.strictEqual(c.opts.claudeCliPoll, true);
+        assert.strictEqual(c.opts.claudeRefreshMs, 120000, '최소 간격 120초');
       }
     },
     async (source, opts) => {
@@ -348,22 +355,67 @@ test('실행 파일 경로는 전역(사용자) 설정만 쓰고 워크스페이
   );
 });
 
-test('신뢰하지 않는 워크스페이스에서는 실행 파일 경로 지정을 쓰지 않고, 신뢰하면 그 경로로 다시 조회한다', async () => {
-  const env = makeMockEnv({ codexPath: '/global/codex', agyPath: '/global/agy' }, 'ko', {}, { trusted: false });
+test('claudeCliPoll·claudeRefreshSeconds 는 워크스페이스 값이 사용자 설정을 덮어쓰지 못한다', async () => {
+  for (const key of ['aiUsage.claudeCliPoll', 'aiUsage.claudeRefreshSeconds']) {
+    assert.strictEqual(pkg.contributes.configuration.properties[key].scope, 'machine', key);
+    assert.ok(pkg.capabilities.untrustedWorkspaces.restrictedConfigurations.includes(key), key);
+  }
+  const env = makeMockEnv({ claudeCliPoll: false, claudeRefreshSeconds: 600 }, 'ko', { claudeCliPoll: true, claudeRefreshSeconds: 120 });
   const calls = [];
   await runWithEnv(
     env,
     async () => {
       await env.commands['aiUsage.refreshAll']();
       assert.ok(calls.length >= 1);
-      for (const c of calls) assert.deepStrictEqual(c.opts.bins, { codex: '', agy: '' });
+      for (const c of calls) {
+        assert.strictEqual(c.opts.claudeCliPoll, false);
+        assert.strictEqual(c.opts.claudeRefreshMs, 600000);
+      }
+    },
+    async (source, opts) => {
+      calls.push({ source, opts });
+      return false;
+    }
+  );
+});
+
+test('하단바에 추가는 Claude 를 강제 조회하지 않는다(끔 설정·429 대기 유지)', async () => {
+  const env = makeMockEnv({ claudeCliPoll: false });
+  const calls = [];
+  await runWithEnv(
+    env,
+    async () => {
+      await env.registeredProviders['aiUsage.panel'].provider._handlers.onMessage({ type: 'quickAddProvider', providerId: 'claude' });
+      for (let i = 0; i < 50 && !calls.some((c) => c.source === 'claude'); i++) await new Promise((r) => setTimeout(r, 5));
+      const claude = calls.filter((c) => c.source === 'claude');
+      assert.ok(claude.length);
+      for (const c of claude) assert.strictEqual(c.opts.force, false);
+    },
+    async (source, opts) => {
+      calls.push({ source, opts });
+      return false;
+    }
+  );
+});
+
+test('신뢰하지 않는 워크스페이스에서는 실행 파일 경로 지정을 쓰지 않고, 신뢰하면 그 경로로 다시 조회한다', async () => {
+  const env = makeMockEnv({ codexPath: '/global/codex', agyPath: '/global/agy', claudePath: '/global/claude' }, 'ko', {}, { trusted: false });
+  const calls = [];
+  await runWithEnv(
+    env,
+    async () => {
+      await env.commands['aiUsage.refreshAll']();
+      assert.ok(calls.length >= 1);
+      for (const c of calls) assert.deepStrictEqual(c.opts.bins, { codex: '', agy: '', claude: '' });
       calls.length = 0;
       env.grantTrust();
       for (let i = 0; i < 50 && !calls.some((c) => c.source === 'codex'); i++) await new Promise((r) => setTimeout(r, 5));
       const codex = calls.find((c) => c.source === 'codex');
       assert.ok(codex, '신뢰를 받으면 바로 다시 조회해야 한다');
       assert.strictEqual(codex.opts.force, true);
-      assert.deepStrictEqual(codex.opts.bins, { codex: '/global/codex', agy: '/global/agy' });
+      assert.deepStrictEqual(codex.opts.bins, { codex: '/global/codex', agy: '/global/agy', claude: '/global/claude' });
+      const claude = calls.find((c) => c.source === 'claude');
+      assert.strictEqual(claude.opts.force, false, '사용자가 누르지 않은 조회는 Claude 대기(429 등)를 건너뛰면 안 된다');
     },
     async (source, opts) => {
       calls.push({ source, opts });
@@ -662,6 +714,7 @@ function runWebview(html) {
   vm.runInNewContext(script, sandbox);
   return {
     posted,
+    document,
     el: byId,
     receive: (data) => windowListeners.forEach((fn) => fn({ data: structuredClone(data) })),
   };
@@ -703,4 +756,285 @@ test('웹뷰: Apply 저장 중에 더 편집한 내용은 저장 응답(ack)이 
     wv.receive({ type: 'ack', requestId: second.requestId, ok: true });
     assert.strictEqual(wv.el('dirty-label').textContent, state.i18n.noChanges || 'Synced');
   });
+});
+
+// ---------- 웹뷰: 상세 탭 갱신·초안 동기화·기준값 ----------
+
+async function withWebview(config, fn) {
+  const env = makeMockEnv(config, 'en-US');
+  await runWithEnv(env, () => {
+    const { buildPanelHtml } = require('../lib/panel');
+    const state = env.registeredProviders['aiUsage.panel'].provider._handlers.getState();
+    const html = buildPanelHtml({ cspSource: 'vscode-webview://t' }, 'n0nce');
+    const wv = runWebview(html);
+    wv.receive({ type: 'state', payload: state });
+    const tab = (name) => wv.el('sel:.tabs').dispatch('click', { target: { closest: () => ({ dataset: { tab: name } }) } });
+    const last = (type) => wv.posted.filter((m) => m.type === type).pop();
+    const clickDetails = (dataset) => wv.el('view-details').dispatch('click', { target: { closest: () => ({ dataset }) } });
+    const input = (target) => wv.el('view-editor').dispatch('input', { target });
+    return fn({ wv, state, html, tab, last, clickDetails, input });
+  });
+}
+
+test('웹뷰: 프로필 선택 상자에 포커스가 있어도 카드·KPI 는 갱신하고 선택 상자만 그대로 둔다', async () => {
+  await withWebview({}, ({ wv, state }) => {
+    const details = wv.el('view-details');
+    const before = details.innerHTML;
+    assert.match(before, /id="quick-profile-select"/);
+    assert.match(before, /data-action="refresh-source" data-source="claude"/, 'Claude 카드에도 새로고침 버튼이 있어야 한다');
+
+    const select = { id: 'quick-profile-select', tagName: 'SELECT', hasAttribute: () => false };
+    details.contains = (el) => el === select;
+    wv.document.activeElement = select;
+    const next = structuredClone(state);
+    next.summary.maxUsed = 87;
+    wv.receive({ type: 'state', payload: next });
+    assert.strictEqual(details.innerHTML, before, '<select> 를 품은 바깥은 다시 그리지 않는다');
+    assert.match(wv.el('details-live').innerHTML, />87%</);
+    assert.ok(!wv.el('details-live').innerHTML.includes('quick-profile-select'));
+
+    wv.document.activeElement = null;
+    wv.receive({ type: 'state', payload: next });
+    assert.match(details.innerHTML, />87%</);
+  });
+});
+
+test('웹뷰: 경고·위험 기준 0% 를 기본값으로 바꾸지 않고, 빈 숫자 입력을 0 으로 저장하지 않는다', async () => {
+  await withWebview({ warnAt: 0, dangerAt: 100 }, ({ wv, state, tab, last, input }) => {
+    assert.strictEqual(state.settings.warnAt, 0);
+    assert.match(wv.el('view-details').innerHTML, /class="kpi-value" style="color:var\(--warn\)">48%/);
+
+    tab('editor');
+    input({ dataset: { setting: 'dangerAt' }, value: '80' });
+    input({ dataset: { setting: 'dangerAt' }, value: '' });
+    input({ dataset: { setting: 'priority' }, value: '' });
+    wv.el('btn-apply').dispatch('click', {});
+    assert.strictEqual(last('applyConfig').settings.dangerAt, 80);
+    assert.strictEqual(last('applyConfig').settings.priority, state.settings.priority);
+    // 비운 채 떠나면 실제 값을 다시 보여 준다. 0 을 직접 넣는 것은 된다.
+    const box = { dataset: { setting: 'dangerAt' }, value: '' };
+    wv.el('view-editor').dispatch('change', { target: box });
+    assert.strictEqual(Number(box.value), 80);
+    input({ dataset: { setting: 'warnAt' }, value: '0' });
+    wv.el('btn-apply').dispatch('click', {});
+    assert.strictEqual(last('applyConfig').settings.warnAt, 0);
+  });
+});
+
+test('웹뷰: 프로필 전환 응답을 기다리는 동안의 편집은 버리지 않는다(draftRev)', async () => {
+  await withWebview({}, ({ wv, state, tab, last, input }) => {
+    tab('editor');
+    wv.el('view-editor').dispatch('click', {
+      target: { closest: (sel) => (sel === '[data-action]' ? { dataset: { action: 'switch-profile', id: 'compact' } } : null) },
+    });
+    const req = last('switchProfile');
+    assert.strictEqual(req.profileId, 'compact');
+    input({ dataset: { itemText: '0' }, value: 'typed while switching' });
+    wv.receive({ type: 'ack', requestId: req.requestId, ok: true });
+    assert.strictEqual(wv.el('dirty-label').textContent, state.i18n.unsavedChanges);
+    wv.el('btn-apply').dispatch('click', {});
+    assert.strictEqual(last('applyConfig').items[0].text, 'typed while switching');
+  });
+});
+
+test('웹뷰: 편집 중 상세 탭의 하단바 추가·막대 전환은 초안에도 반영된다', async () => {
+  await withWebview({ barMode: 'used' }, ({ wv, state, tab, last, clickDetails, input }) => {
+    tab('editor');
+    input({ dataset: { itemText: '0' }, value: 'my draft' });
+    tab('details');
+
+    clickDetails({ action: 'quick-add-provider', provider: 'agy3p' });
+    const added = [{ text: '3P {agy3p.5h.used}%', color: '#a78bfa' }];
+    wv.receive({ type: 'ack', requestId: last('quickAddProvider').requestId, ok: true, added });
+    clickDetails({ action: 'toggle-bar-mode' });
+    assert.strictEqual(last('setBarMode').barMode, 'left');
+    wv.receive({ type: 'ack', requestId: last('setBarMode').requestId, ok: true });
+
+    wv.el('btn-apply').dispatch('click', {});
+    const sent = last('applyConfig');
+    assert.strictEqual(sent.items[0].text, 'my draft');
+    assert.strictEqual(sent.items.length, state.settings.items.length + 1);
+    assert.deepStrictEqual(sent.items[sent.items.length - 1], added[0]);
+    assert.strictEqual(sent.settings.barMode, 'left');
+  });
+});
+
+test('호스트: quickAddProvider 응답에 추가한 항목을 실어 보낸다', async () => {
+  const env = makeMockEnv({ barMode: 'left' });
+  await runWithEnv(env, async () => {
+    const res = await env.registeredProviders['aiUsage.panel'].provider._handlers.onMessage({ type: 'quickAddProvider', providerId: 'agy3p' });
+    assert.strictEqual(res.added.length, 1);
+    assert.match(res.added[0].text, /agy3p\.5h\.leftPill/);
+  });
+});
+
+test('패널: 훅 상태와 수집 상태를 따로 알리고, 자동 조회가 꺼진 채 오래되면 안내한다', async () => {
+  const old = Date.now() - 20 * 60000;
+  seedCache({ claude: { fetchedAt: old } });
+  try {
+    await withWebview({ claudeCliPoll: false }, ({ wv, state }) => {
+      assert.strictEqual(state.claudeCliPoll, false);
+      assert.strictEqual(state.providers.find((p) => p.id === 'claude').dataOld, true);
+      const html = wv.el('view-details').innerHTML;
+      for (const key of ['claudeDataOld', 'claudeHookOffBadge', 'claudePollOff']) assert.ok(html.includes(state.i18n[key]), key);
+    });
+    await withWebview({}, ({ wv, state }) => {
+      assert.strictEqual(state.providers.find((p) => p.id === 'claude').dataOld, false);
+      const html = wv.el('view-details').innerHTML;
+      assert.ok(!html.includes(state.i18n.claudeDataOld));
+      assert.ok(html.includes(state.i18n.claudePollOn));
+    });
+  } finally {
+    seedCache();
+  }
+});
+
+test('패널: 설정이 켜져 있어도 실제로 조회하지 않으면(대상 아님·CLI 없음·차단) 꺼짐으로 안내한다', async () => {
+  const fetchedAt = Date.now() - 20 * 60000;
+  const items = [{ text: '{codex.5h.used}%' }];
+  const cases = [
+    ['대상 아님', {}, { items }, true],
+    ['CLI 없음', { notInstalled: true }, {}, null],
+    ['구버전 차단', { unsupportedCli: true, unsupportedCliSig: 'abc' }, {}, null],
+    ['CLI 없음 + 하단바 밖 + 훅 데이터', { notInstalled: true }, { items }, true],
+  ];
+  try {
+    for (const [name, extra, config, hasAdd] of cases) {
+      seedCache({ claude: { fetchedAt, ...extra } });
+      await withWebview(config, ({ wv, state }) => {
+        assert.strictEqual(state.claudeCliPoll, true, name);
+        assert.strictEqual(state.claudePollActive, false, name);
+        assert.strictEqual(state.providers.find((p) => p.id === 'claude').dataOld, true, name);
+        const html = wv.el('view-details').innerHTML;
+        assert.ok(html.includes(state.i18n.claudePollOff), name);
+        // ↻ 안내는 실제로 조회할 수 있을 때만, 아니면 그 이유를 한 번만 알린다.
+        const notInstalledHint = state.i18n.notInstalledHint.replace('{cli}', 'claude');
+        assert.strictEqual(html.includes(state.i18n.claudeDataOld), !extra.notInstalled && !extra.unsupportedCli, name);
+        assert.strictEqual(html.includes(state.i18n.claudeDataOldBlocked), Boolean(extra.unsupportedCli), name);
+        assert.strictEqual(html.split(notInstalledHint).length - 1, extra.notInstalled ? 1 : 0, name);
+        assert.ok(!html.includes(state.i18n.claudePollOn), name);
+        if (hasAdd !== null) assert.strictEqual(html.includes('data-action="quick-add-provider" data-provider="claude"'), hasAdd, name);
+      });
+    }
+    seedCache();
+    await withWebview({}, ({ state }) => assert.strictEqual(state.claudePollActive, true));
+  } finally {
+    seedCache();
+  }
+});
+
+test('새로고침 합치기: tick 과 Codex 수동 새로고침이 합쳐져도 Claude 는 강제 조회하지 않는다', async () => {
+  const env = makeMockEnv();
+  const calls = [];
+  let gate;
+  const blocked = new Promise((r) => (gate = r));
+  const realSetInterval = global.setInterval;
+  let tick;
+  global.setInterval = (fn) => {
+    tick = fn;
+    return realSetInterval(() => {}, 1e9);
+  };
+  try {
+    await runWithEnv(
+      env,
+      async () => {
+        const first = calls.length;
+        tick();
+        const done = env.registeredProviders['aiUsage.panel'].provider._handlers.onMessage({ type: 'refreshSource', source: 'codex' });
+        gate();
+        await done;
+        const force = Object.fromEntries(calls.slice(first).map((c) => [c.source, c.opts.force]));
+        assert.deepStrictEqual(force, { claude: false, codex: true, agy: false });
+      },
+      async (source, opts) => {
+        calls.push({ source, opts });
+        await blocked;
+        return false;
+      }
+    );
+  } finally {
+    global.setInterval = realSetInterval;
+  }
+});
+
+test('웹뷰: 값이 바뀌지 않은 빈 숫자 칸 복원은 저장 안 함 표시를 만들지 않는다', async () => {
+  await withWebview({ warnAt: 70 }, ({ wv, state, tab }) => {
+    tab('editor');
+    const box = { dataset: { setting: 'warnAt' }, value: '70' };
+    wv.el('view-editor').dispatch('focusin', { target: box });
+    box.value = '';
+    wv.el('view-editor').dispatch('change', { target: box });
+    assert.strictEqual(Number(box.value), 70);
+    assert.notStrictEqual(wv.el('dirty-label').textContent, state.i18n.unsavedChanges);
+  });
+});
+
+test('웹뷰: 숫자를 다 지우고 떠나면 중간 글자가 아니라 들어올 때의 값으로 되돌린다', async () => {
+  await withWebview({ warnAt: 70 }, ({ wv, tab, last, input }) => {
+    tab('editor');
+    const box = { dataset: { setting: 'warnAt' }, value: '70' };
+    wv.el('view-editor').dispatch('focusin', { target: box });
+    input({ dataset: box.dataset, value: '7' });
+    box.value = '';
+    input(box);
+    wv.el('view-editor').dispatch('change', { target: box });
+    assert.strictEqual(Number(box.value), 70);
+    wv.el('btn-apply').dispatch('click', {});
+    assert.strictEqual(last('applyConfig').settings.warnAt, 70);
+  });
+});
+
+test('패널 CSS: 좁은 폭에서 머리줄·KPI·툴바가 겹치지 않도록 줄바꿈·말줄임 규칙이 있다', async () => {
+  await withWebview({}, ({ html, wv }) => {
+    const css = /<style[^>]*>([\s\S]*?)<\/style>/.exec(html)[1];
+    // 선택자가 정확히 같은 첫 규칙의 본문(쉼표로 묶인 선택자 포함).
+    const has = (sel, ...decls) => {
+      const bodies = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => m[1].split(',').some((s) => s.trim() === sel))
+        .map((m) => m[2].replace(/\s+/g, ' '))
+        .join(' ');
+      for (const d of decls) assert.ok(bodies.includes(d), `${sel} 에 "${d}" 가 없다: ${bodies}`);
+    };
+    const media = (px) => {
+      const start = css.indexOf(`@media (max-width: ${px}px)`);
+      assert.ok(start >= 0, `${px}px 미디어쿼리가 없다`);
+      return css.slice(start, css.indexOf('\n  }\n', start));
+    };
+    has('.card-title', 'flex: 1 1 0', 'flex-wrap: wrap', 'min-width: 0');
+    has('.title-main', 'min-width: 0', 'text-overflow: ellipsis');
+    has('.badge', 'text-overflow: ellipsis');
+    has('.item-actions', 'flex-shrink: 0');
+    has('.mini-btn', 'white-space: nowrap');
+    has('.btn', 'white-space: nowrap');
+    has('.preview-item', 'text-overflow: ellipsis');
+    assert.match(media(240), /\.card-head[^{]*\{[^}]*flex-wrap: wrap/);
+    assert.match(media(240), /\.card-title[^{]*\{[^}]*flex-basis: 100%/);
+    assert.match(media(230), /\.builder-grid-3/);
+    assert.match(media(220), /#refresh-text[^{]*\{[^}]*display: none/);
+    assert.match(html, /<button[^>]*id="btn-refresh-all"[^>]*aria-label="[^"]+"/);
+    assert.match(wv.el('view-details').innerHTML, /class="title-main"/);
+    assert.match(wv.el('view-details').innerHTML, /class="kpi-sub" title="[^"]+"/);
+  });
+});
+
+test('툴팁(bars): 리셋이 지난 창은 좁은 칸에 들어가는 짧은 문구를 쓴다', async () => {
+  const { getStrings } = require('../lib/i18n');
+  const { usageSvg } = require('../lib/svg');
+  seedCache({ claude: { providers: { claude: { windows: { '5h': { used: 90, resetsAt: Date.now() - 1000 } } } } } });
+  try {
+    for (const lang of ['en', 'ko']) {
+      const env = makeMockEnv({ tooltip: 'bars' }, lang);
+      await runWithEnv(env, () => {
+        const S = getStrings(lang);
+        const svg = Buffer.from(/base64,([A-Za-z0-9+/=]+)/.exec(tooltipOf(env).value)[1], 'base64').toString('utf8');
+        assert.ok(svg.includes(`>${S.staleShort}<`), lang);
+        assert.ok(!svg.includes(S.staleNote), lang);
+      });
+    }
+    const rows = [{ name: '5h', used: null, resetLabel: 'a very long label that cannot fit', color: '#ffffff' }];
+    const long = usageSvg([{ id: 'claude', label: 'X', rows }], { text: '#000', muted: '#000', track: '#000' });
+    assert.ok(long.includes('…') && !long.includes('cannot fit'));
+  } finally {
+    seedCache();
+  }
 });

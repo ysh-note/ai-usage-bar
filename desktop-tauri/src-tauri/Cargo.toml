@@ -20,6 +20,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 dirs = "5"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tauri-plugin-single-instance = "2"
+# Same `unsupportedCliSig` hash as lib/providers.js (already locked through Tauri's build tools).
+sha2 = "0.11"
 
 [profile.release]
 panic = "abort"

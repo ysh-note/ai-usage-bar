@@ -14,10 +14,17 @@
 //!   overwrites a newer successful snapshot written by another process.
 //! * unknown JSON fields are preserved; unparseable files are never clobbered with defaults.
 //! * `errorCode` is one of [`codes`]; `error` is the English message.
+//!
+//! `claude.json` merges three sources, window by window (each window carries `sampledAt`): the
+//! status-line hook, the official CLI (`claude -p /usage`, see [`fetch_claude`]) and the
+//! `cachedUsageUtilization` Claude Code leaves in `.claude.json` (read-only, whitelisted
+//! numbers only). `claude-gate.json` keeps a copy of the "do not poll" fields so they survive a
+//! corrupt `claude.json`. Login tokens and cookies are never read.
 
 use chrono::DateTime;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -27,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -43,6 +51,24 @@ pub const LOCK_TTL: Duration = Duration::from_millis(45_000);
 pub const MIN_VALID_TS: f64 = 946_684_800_000.0;
 pub const CODEX_TIMEOUT: Duration = Duration::from_secs(20);
 pub const AGY_TIMEOUT: Duration = Duration::from_secs(30);
+pub const CLAUDE_TIMEOUT: Duration = Duration::from_secs(25);
+/// Claude has its own polling interval (`CLAUDE_REFRESH_MS` in lib/providers.js).
+pub const CLAUDE_REFRESH_MS: i64 = 5 * 60_000;
+const CLAUDE_RATE_LIMIT_BACKOFF_MS: i64 = 15 * 60_000;
+const CLAUDE_UNSUPPORTED_BACKOFF_MS: i64 = 6 * 3_600_000;
+const CLAUDE_MAX_BLOCKED_SIGS: usize = 16;
+/// A timeout may have been an old CLI answering `/usage` as a prompt (tokens!), so rest longer.
+const CLAUDE_TIMEOUT_BACKOFF_MS: i64 = 30 * 60_000;
+/// Oldest `claude` verified to answer `/usage` without a model call; older ones are never run.
+const MIN_CLAUDE_USAGE_VERSION: [u64; 3] = [2, 1, 296];
+const CLAUDE_VERSION_TIMEOUT: Duration = Duration::from_secs(3);
+/// Observation times further in the future than this are clock skew and not trusted.
+const CLOCK_SKEW_MS: f64 = 5.0 * 60_000.0;
+/// `.claude.json` values must be at least this much newer than what we already have.
+const LOCAL_NEWER_MARGIN_MS: f64 = 1000.0;
+/// `(key in Claude's JSON, our window name)`. Anything else is never copied.
+const CLAUDE_WINDOWS: [(&str, &str); 2] = [("five_hour", "5h"), ("seven_day", "weekly")];
+const MAX_ERROR_LEN: usize = 200;
 const MAX_STDOUT: usize = 1024 * 1024;
 const MAX_LINE: usize = 256 * 1024;
 const MAX_STDERR: usize = 4096;
@@ -57,6 +83,8 @@ pub mod codes {
     pub const PARSE_ERROR: &str = "parse_error";
     pub const NO_DATA: &str = "no_data";
     pub const WRITE_ERROR: &str = "write_error";
+    pub const RATE_LIMITED: &str = "rate_limited";
+    pub const UNSUPPORTED_CLI: &str = "unsupported_cli";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +157,25 @@ pub fn cache_dir() -> PathBuf {
         Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => home_dir().join(".cache").join("ai-usage-bar"),
     }
+}
+
+/// Claude Code's config folder and state file, from an environment lookup (`claudeConfigDir` /
+/// `claudeConfigFile` in lib/providers.js). `AI_USAGE_HOME` (isolation) wins over
+/// `CLAUDE_CONFIG_DIR`.
+fn claude_config_paths(get: impl Fn(&str) -> Option<OsString>, home: &Path) -> (PathBuf, PathBuf) {
+    let get = |k: &str| get(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let custom = if get("AI_USAGE_HOME").is_none() { get("CLAUDE_CONFIG_DIR") } else { None };
+    let file = get("AI_USAGE_CLAUDE_CONFIG_FILE")
+        .unwrap_or_else(|| custom.as_deref().unwrap_or(home).join(".claude.json"));
+    (custom.unwrap_or_else(|| home.join(".claude")), file)
+}
+
+pub fn claude_config_dir() -> PathBuf {
+    claude_config_paths(|k| env::var_os(k), &home_dir()).0
+}
+
+pub fn claude_config_file() -> PathBuf {
+    claude_config_paths(|k| env::var_os(k), &home_dir()).1
 }
 
 pub fn cache_file_in(dir: &Path, source: &str) -> PathBuf {
@@ -392,6 +439,8 @@ pub struct SourceMeta {
     pub error_code: Option<String>,
     #[serde(rename = "notInstalled")]
     pub not_installed: bool,
+    /// Claude only: this CLI version would spend tokens, so it is not polled.
+    pub blocked: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -409,11 +458,14 @@ fn pos_num(m: &Map<String, Value>, k: &str) -> Option<f64> {
     num(m.get(k)).filter(|n| *n > 0.0)
 }
 
-pub fn load_all_in(dir: &Path, now: f64) -> UsageSnapshot {
+/// `claude_local`: usage from `.claude.json`, merged into the snapshot only (nothing is written)
+/// when it is newer than every cached reading.
+pub fn load_all_in(dir: &Path, now: f64, claude_local: Option<&ClaudeLocal>) -> UsageSnapshot {
     let mut providers = BTreeMap::new();
     let mut sources = BTreeMap::new();
     for source in SOURCES {
-        let data = match read_cache(&cache_file_in(dir, source)) {
+        let is_claude = source == "claude";
+        let mut data = match read_cache(&cache_file_in(dir, source)) {
             CacheRead::Valid(m) => m,
             CacheRead::Missing => Map::new(),
             CacheRead::Corrupt(msg) => {
@@ -425,11 +477,17 @@ pub fn load_all_in(dir: &Path, now: f64) -> UsageSnapshot {
                         error: Some(msg),
                         error_code: Some(codes::PARSE_ERROR.into()),
                         not_installed: false,
+                        blocked: is_claude && claude_blocked(&with_claude_gate(dir, Map::new()), now),
                     },
                 );
                 continue;
             }
         };
+        if let Some(local) = claude_local.filter(|_| is_claude) {
+            if let Some(m) = merge_claude_windows(&data, &local.windows, now, local.fetched_at, Observed::Local) {
+                data = m;
+            }
+        }
         sources.insert(
             source.to_string(),
             SourceMeta {
@@ -438,6 +496,7 @@ pub fn load_all_in(dir: &Path, now: f64) -> UsageSnapshot {
                 error: str_field(&data, "error"),
                 error_code: str_field(&data, "errorCode"),
                 not_installed: data.get("notInstalled").and_then(Value::as_bool).unwrap_or(false),
+                blocked: is_claude && claude_blocked(&with_claude_gate(dir, data.clone()), now),
             },
         );
         let Some(provs) = data.get("providers").and_then(Value::as_object) else { continue };
@@ -466,7 +525,8 @@ pub fn load_all_in(dir: &Path, now: f64) -> UsageSnapshot {
 }
 
 pub fn load_all() -> UsageSnapshot {
-    load_all_in(&cache_dir(), now_ms() as f64)
+    let local = read_claude_local(&claude_config_file(), false);
+    load_all_in(&cache_dir(), now_ms() as f64, local.as_ref())
 }
 
 // ---------- binaries / PATH ----------
@@ -556,6 +616,10 @@ fn is_executable(p: &Path) -> bool {
 pub fn resolve_bin(name: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = env::var_os("PATH").map(|p| env::split_paths(&p).collect()).unwrap_or_default();
     dirs.extend(extra_bin_dirs(&home_dir()));
+    if name == "claude" {
+        // Claude Code's older local install, reachable only through a shell alias.
+        dirs.push(home_dir().join(".claude").join("local"));
+    }
     let exts: Vec<String> = if cfg!(windows) {
         env::var("PATHEXT")
             .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into())
@@ -954,22 +1018,34 @@ pub fn parse_agy(json: &Value) -> Result<Map<String, Value>, UsageError> {
     Ok(providers)
 }
 
-pub fn fetch_agy(bin: &Path, timeout: Duration) -> Result<Map<String, Value>, UsageError> {
-    // --log-file: otherwise every call leaves a log file under ~/.gemini/antigravity-cli/log
-    let null_dev = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let (mut cmd, via_shell) = make_command(bin, &["--log-file", null_dev, "usage", "--json"]);
+struct CliOutput {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+impl CliOutput {
+    fn exit_message(&self, label: &str) -> String {
+        let first = self.stderr.trim().lines().next().unwrap_or("");
+        let suffix = if first.is_empty() { String::new() } else { format!(": {first}") };
+        format!("{label} exited with code {}{suffix}", exit_code_text(Some(self.status)))
+    }
+}
+
+/// Runs a CLI to completion with bounded time and output; the child is always reaped.
+fn run_cli(bin: &Path, (mut cmd, via_shell): (Command, bool), label: &str, timeout: Duration) -> Result<CliOutput, UsageError> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| spawn_error(bin, e))?;
     let deadline = Instant::now() + timeout;
     let out_rx = spawn_blob_reader(child.stdout.take().expect("piped stdout"), MAX_STDOUT, false);
     let err_rx = spawn_blob_reader(child.stderr.take().expect("piped stderr"), MAX_STDERR, true);
 
-    let timed_out = || UsageError::new(codes::TIMEOUT, "agy usage timed out");
+    let timed_out = || UsageError::new(codes::TIMEOUT, format!("{label} timed out"));
     let stdout = match out_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(BlobMsg::Done(b)) => b,
         Ok(BlobMsg::TooLarge) => {
             kill_and_reap(&mut child, via_shell);
-            return Err(UsageError::new(codes::PARSE_ERROR, "agy usage output too large"));
+            return Err(UsageError::new(codes::PARSE_ERROR, format!("{label} output too large")));
         }
         Err(_) => {
             kill_and_reap(&mut child, via_shell);
@@ -980,25 +1056,886 @@ pub fn fetch_agy(bin: &Path, timeout: Duration) -> Result<Map<String, Value>, Us
         kill_and_reap(&mut child, via_shell);
         return Err(timed_out());
     };
-    let stdout = String::from_utf8_lossy(&stdout);
-    if stdout.trim().is_empty() {
-        let stderr = match err_rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(BlobMsg::Done(b)) => String::from_utf8_lossy(&b).trim().lines().next().unwrap_or("").to_string(),
-            _ => String::new(),
-        };
-        let suffix = if stderr.is_empty() { String::new() } else { format!(": {stderr}") };
-        return Err(UsageError::new(
-            codes::CLI_ERROR,
-            format!("agy usage exited with code {}{suffix}", exit_code_text(Some(status))),
-        ));
+    let stderr = match err_rx.recv_timeout(Duration::from_millis(200)) {
+        Ok(BlobMsg::Done(b)) => String::from_utf8_lossy(&b).into_owned(),
+        _ => String::new(),
+    };
+    Ok(CliOutput { status, stdout: String::from_utf8_lossy(&stdout).into_owned(), stderr })
+}
+
+pub fn fetch_agy(bin: &Path, timeout: Duration) -> Result<Map<String, Value>, UsageError> {
+    // --log-file: otherwise every call leaves a log file under ~/.gemini/antigravity-cli/log
+    let null_dev = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let out = run_cli(bin, make_command(bin, &["--log-file", null_dev, "usage", "--json"]), "agy usage", timeout)?;
+    if out.stdout.trim().is_empty() {
+        return Err(UsageError::new(codes::CLI_ERROR, out.exit_message("agy usage")));
     }
-    let json: Value = serde_json::from_str(stdout.trim())
+    let json: Value = serde_json::from_str(out.stdout.trim())
         .map_err(|_| UsageError::new(codes::PARSE_ERROR, "agy usage returned invalid JSON"))?;
     let providers = parse_agy(&json)?;
     if providers.is_empty() {
         return Err(UsageError::new(codes::NO_DATA, "agy usage returned no quota buckets"));
     }
     Ok(providers)
+}
+
+// ---------- Claude ----------
+
+/// One observed window. `resets_at` is in ms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeWindow {
+    pub used: f64,
+    pub resets_at: Option<f64>,
+}
+
+pub type ClaudeWindows = BTreeMap<String, ClaudeWindow>;
+
+/// The only things ever taken from `.claude.json`: percentages, reset times and when they were
+/// fetched. Account identifiers, amounts and every other field stay behind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeLocal {
+    pub fetched_at: f64,
+    pub windows: ClaudeWindows,
+}
+
+/// Result of one `claude -p /usage` call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeUsage {
+    pub windows: ClaudeWindows,
+    pub sampled_at: f64,
+    /// Parsed from the result text, which carries no usable reset times.
+    pub approximate: bool,
+}
+
+/// `utilization` (0-100); the more precise twin is used only when it is clearly the same unit.
+fn utilization_of(w: &Map<String, Value>) -> Option<f64> {
+    let base = num(w.get("utilization"));
+    let precise = num(w.get("utilization_precise")).filter(|p| base.is_none_or(|b| (p - b).abs() <= 1.0));
+    precise.or(base).map(|v| v.clamp(0.0, 100.0))
+}
+
+fn extract_claude_local(bytes: &[u8]) -> Option<ClaudeLocal> {
+    #[derive(Deserialize)]
+    struct Config {
+        #[serde(rename = "cachedUsageUtilization")]
+        cached: Value,
+    }
+    let cached = serde_json::from_slice::<Config>(bytes).ok()?.cached;
+    let fetched_at = normalize_ts(cached.get("fetchedAtMs"))?;
+    let utilization = cached.get("utilization")?.as_object()?;
+    let mut windows = ClaudeWindows::new();
+    for (key, name) in CLAUDE_WINDOWS {
+        let Some(w) = utilization.get(key).and_then(Value::as_object) else { continue };
+        let Some(used) = utilization_of(w) else { continue };
+        let resets_at = w
+            .get("resets_at")
+            .and_then(Value::as_str)
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.timestamp_millis() as f64)
+            .filter(|ms| *ms > MIN_VALID_TS);
+        windows.insert(name.to_string(), ClaudeWindow { used, resets_at });
+    }
+    (!windows.is_empty()).then_some(ClaudeLocal { fetched_at, windows })
+}
+
+/// Reads the usage Claude Code cached in `.claude.json`. That file can be large and the UI asks
+/// every few seconds, so an unchanged file (mtime + size) is not parsed again unless `fresh`.
+fn read_claude_local(file: &Path, fresh: bool) -> Option<ClaudeLocal> {
+    type Memo = (PathBuf, SystemTime, u64, Option<ClaudeLocal>);
+    static MEMO: Mutex<Option<Memo>> = Mutex::new(None);
+    let meta = fs::metadata(file).ok()?;
+    let (mtime, len) = (meta.modified().ok()?, meta.len());
+    if !fresh {
+        let memo = MEMO.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((f, m, l, value)) = memo.as_ref() {
+            if f == file && *m == mtime && *l == len {
+                return value.clone();
+            }
+        }
+    }
+    let value = fs::read(file).ok().and_then(|b| extract_claude_local(&b));
+    *MEMO.lock().unwrap_or_else(PoisonError::into_inner) = Some((file.to_path_buf(), mtime, len, value.clone()));
+    value
+}
+
+/// Removes `ESC [ ... m` colour sequences.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("\u{1b}[") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 2..];
+        let params = tail.bytes().take_while(|b| b.is_ascii_digit() || *b == b';').count();
+        rest = match tail[params..].strip_prefix('m') {
+            Some(after) => after,
+            None => {
+                out.push_str("\u{1b}[");
+                tail
+            }
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `<label> N% used` → N. `text` and `label` are lower case.
+fn percent_used_after(text: &str, label: &str) -> Option<f64> {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    text.match_indices(label).find_map(|(i, _)| {
+        let s = text[i + label.len()..].trim_start();
+        let mut end = digits(s);
+        if end == 0 {
+            return None;
+        }
+        if let Some(frac) = s[end..].strip_prefix('.') {
+            let n = digits(frac);
+            if n > 0 {
+                end += 1 + n;
+            }
+        }
+        let used: f64 = s[..end].parse().ok()?;
+        s[end..].trim_start().strip_prefix('%')?.trim_start().starts_with("used").then_some(used.clamp(0.0, 100.0))
+    })
+}
+
+fn parse_claude_usage_text(text: &str) -> ClaudeWindows {
+    let plain = strip_ansi(text).to_lowercase();
+    [("5h", "current session:"), ("weekly", "current week (all models):")]
+        .into_iter()
+        .filter_map(|(name, label)| {
+            percent_used_after(&plain, label).map(|used| (name.to_string(), ClaudeWindow { used, resets_at: None }))
+        })
+        .collect()
+}
+
+/// `\b429\b` or `rate limit` / `rate_limit` / `rate-limit` / `ratelimit`, ignoring case.
+fn mentions_rate_limit(text: &str) -> bool {
+    let t = text.to_lowercase();
+    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let code = t
+        .match_indices("429")
+        .any(|(i, m)| !is_word(t[..i].chars().next_back()) && !is_word(t[i + m.len()..].chars().next()));
+    code || t.match_indices("rate").any(|(i, m)| {
+        let rest = &t[i + m.len()..];
+        rest.strip_prefix(|c: char| c.is_whitespace() || c == '_' || c == '-').unwrap_or(rest).starts_with("limit")
+    })
+}
+
+/// One line, at most 200 characters: CLI output may contain account details, so it is never
+/// stored in full.
+fn short_error(message: &str) -> String {
+    let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX_ERROR_LEN {
+        return line;
+    }
+    line.chars().take(MAX_ERROR_LEN - 1).chain(std::iter::once('…')).collect()
+}
+
+/// The `--output-format json` result object; if other output is mixed in, the last JSON line.
+fn parse_claude_result_json(stdout: &str) -> Option<Map<String, Value>> {
+    let lines = stdout.lines().rev().map(str::trim).filter(|l| l.starts_with('{') || l.starts_with('['));
+    std::iter::once(stdout).chain(lines).find_map(|candidate| match serde_json::from_str::<Value>(candidate).ok()? {
+        Value::Object(m) => Some(m),
+        Value::Array(items) => items.into_iter().rev().find_map(|v| match v {
+            Value::Object(m) if m.get("type").and_then(Value::as_str) == Some("result") => Some(m),
+            _ => None,
+        }),
+        _ => None,
+    })
+}
+
+fn rate_limited_error() -> UsageError {
+    UsageError::new(codes::RATE_LIMITED, "claude usage is rate limited")
+}
+
+fn unsupported_cli_error() -> UsageError {
+    UsageError::new(
+        codes::UNSUPPORTED_CLI,
+        "this claude CLI version handles /usage as a regular prompt; update Claude Code",
+    )
+}
+
+/// `read_local` re-reads `.claude.json`, which a successful `/usage` call has just updated.
+fn parse_claude_output(out: &CliOutput, started_at: i64, read_local: impl FnOnce() -> Option<ClaudeLocal>) -> Result<ClaudeUsage, UsageError> {
+    let Some(json) = parse_claude_result_json(&out.stdout) else {
+        if mentions_rate_limit(&out.stderr) || mentions_rate_limit(&out.stdout) {
+            return Err(rate_limited_error());
+        }
+        if out.stdout.trim().is_empty() || !out.status.success() {
+            return Err(UsageError::new(codes::CLI_ERROR, out.exit_message("claude usage")));
+        }
+        return Err(UsageError::new(codes::PARSE_ERROR, "claude usage returned invalid JSON"));
+    };
+    let turns = num(json.get("num_turns"));
+    let cost = json.get("total_cost_usd").filter(|v| !v.is_null());
+    // Tokens were spent: /usage went to the model as a prompt. Checked before anything else.
+    if turns.is_some_and(|t| t > 0.0) || num(cost).is_some_and(|c| c > 0.0) {
+        return Err(unsupported_cli_error());
+    }
+    let text = json.get("result").and_then(Value::as_str).unwrap_or("");
+    let limited = || {
+        num(json.get("api_error_status")) == Some(429.0) || mentions_rate_limit(text) || mentions_rate_limit(&out.stderr)
+    };
+    if json.get("is_error") == Some(&Value::Bool(true)) {
+        if limited() {
+            return Err(rate_limited_error());
+        }
+        let detail = [text, out.stderr.as_str()].into_iter().find(|s| !s.is_empty()).map(str::to_string);
+        let detail = detail.unwrap_or_else(|| format!("code {}", exit_code_text(Some(out.status))));
+        return Err(UsageError::new(codes::CLI_ERROR, short_error(&format!("claude usage failed: {detail}"))));
+    }
+    // Not proven free (e.g. the field is missing): block it too rather than repeat it.
+    if turns != Some(0.0) || (cost.is_some() && num(cost) != Some(0.0)) {
+        return Err(unsupported_cli_error());
+    }
+
+    let mut windows = parse_claude_usage_text(text);
+    // A failed reply is no success, however fresh the local cache is.
+    if windows.is_empty() {
+        if limited() {
+            return Err(rate_limited_error());
+        }
+        if text.to_lowercase().contains("failed to load usage data") {
+            return Err(UsageError::new(codes::CLI_ERROR, short_error(&format!("claude usage failed: {text}"))));
+        }
+    }
+    let now = now_ms() as f64;
+    let just_updated = |l: &ClaudeLocal| l.fetched_at >= started_at as f64 - 5000.0 && l.fetched_at <= now + CLOCK_SKEW_MS;
+    if let Some(l) = read_local().filter(just_updated) {
+        // Per window: the precise local value wins, the text fills in what the file lacks.
+        windows.extend(l.windows);
+        return Ok(ClaudeUsage { windows, sampled_at: l.fetched_at.min(now), approximate: false });
+    }
+    if windows.is_empty() {
+        return Err(UsageError::new(codes::NO_DATA, "claude usage returned no limits"));
+    }
+    // The exact observation time is unknown; the start time lets a hook write made meanwhile win.
+    Ok(ClaudeUsage { windows, sampled_at: started_at as f64, approximate: true })
+}
+
+/// `claude` reads `.claude/settings.json`, `.mcp.json`… from its working directory, so it runs in
+/// an empty folder of ours instead of the shared temp folder.
+fn claude_work_dir(cache_dir: &Path) -> PathBuf {
+    let dir = cache_dir.join("claude-cli");
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(&dir) {
+        Ok(()) => dir,
+        Err(_) => home_dir(),
+    }
+}
+
+/// `AI_USAGE_HOME`, which the child `claude` must be confined to as well.
+fn isolated_home() -> Option<PathBuf> {
+    env::var_os("AI_USAGE_HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+fn claude_command(bin: &Path, args: &[&str], work_dir: &Path, home: Option<&Path>) -> (Command, bool) {
+    let (mut cmd, via_shell) = make_command(bin, args);
+    cmd.current_dir(work_dir);
+    // Our own status-line hook must not write the cache from inside this call.
+    cmd.env("AI_USAGE_BAR_NO_HOOK", "1");
+    // Started from a terminal inside Claude Code: do not get refused as a nested session.
+    cmd.env_remove("CLAUDECODE");
+    // Isolated runs must not query or touch the real user's account.
+    if let Some(home) = home {
+        cmd.env("HOME", home).env("CLAUDE_CONFIG_DIR", home.join(".claude"));
+        if cfg!(windows) {
+            cmd.env("USERPROFILE", home);
+        }
+    }
+    (cmd, via_shell)
+}
+
+/// `claude --version` output → (major, minor, patch).
+fn parse_claude_version(text: &str) -> Option<[u64; 3]> {
+    fn leading(s: &str) -> Option<[u64; 3]> {
+        let mut parts = s.splitn(3, '.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        let rest = parts.next()?;
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        Some([major, minor, rest[..end].parse().ok()?])
+    }
+    let tagged = text.lines().filter(|l| l.contains("(Claude Code)")).find_map(|l| l.split_whitespace().find_map(leading));
+    let first = text.trim_start();
+    tagged.or_else(|| leading(first.strip_prefix('v').unwrap_or(first)))
+}
+
+/// Version check without a model call. `None` when unknown (the result checks still apply).
+fn probe_claude_version(bin: &Path, work_dir: &Path, home: Option<&Path>) -> Option<[u64; 3]> {
+    let command = claude_command(bin, &["--version"], work_dir, home);
+    let out = run_cli(bin, command, "claude version", CLAUDE_VERSION_TIMEOUT).ok()?;
+    out.status.success().then(|| parse_claude_version(&out.stdout)).flatten()
+}
+
+fn claude_too_old(version: Option<[u64; 3]>) -> bool {
+    version.is_some_and(|v| v < MIN_CLAUDE_USAGE_VERSION)
+}
+
+fn fetch_claude_with(
+    bin: &Path,
+    timeout: Duration,
+    config_file: &Path,
+    work_dir: &Path,
+    home: Option<&Path>,
+    // The version if it was already checked (`Some(None)`: unknown); `None` checks it here.
+    version: Option<Option<[u64; 3]>>,
+    // `AI_USAGE_CLAUDE_CONFIG_FILE` was given: read that file alone.
+    explicit_config: bool,
+) -> Result<ClaudeUsage, UsageError> {
+    if claude_too_old(version.unwrap_or_else(|| probe_claude_version(bin, work_dir, home))) {
+        return Err(unsupported_cli_error());
+    }
+    let started_at = now_ms();
+    let command = claude_command(bin, &["-p", "/usage", "--output-format", "json", "--no-session-persistence"], work_dir, home);
+    let out = run_cli(bin, command, "claude usage", timeout)?;
+    parse_claude_output(&out, started_at, || {
+        // An isolated CLI writes inside its CLAUDE_CONFIG_DIR.
+        let isolated = home.filter(|_| !explicit_config).and_then(|h| read_claude_local(&h.join(".claude").join(".claude.json"), true));
+        let shared = read_claude_local(config_file, true);
+        [shared, isolated].into_iter().flatten().max_by(|a, b| a.fetched_at.total_cmp(&b.fetched_at))
+    })
+}
+
+/// Asks the official CLI for the current usage once. No model tokens are spent; a CLI version
+/// that would spend them is reported as `unsupported_cli`.
+/// `version` is what `--version` already said (`None`: unknown); it is not asked again.
+pub fn fetch_claude(bin: &Path, timeout: Duration, version: Option<[u64; 3]>) -> Result<ClaudeUsage, UsageError> {
+    let explicit = env::var_os("AI_USAGE_CLAUDE_CONFIG_FILE").is_some_and(|v| !v.is_empty());
+    let work_dir = claude_work_dir(&cache_dir());
+    fetch_claude_with(bin, timeout, &claude_config_file(), &work_dir, isolated_home().as_deref(), Some(version), explicit)
+}
+
+/// Where newly observed Claude windows come from (`sourceType` in lib/providers.js; the hook's
+/// own rules live only there).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Observed {
+    /// Asked the server directly: lower values count too, but later observations are kept.
+    Cli { approximate: bool },
+    /// `.claude.json`: only when clearly newer than everything already known.
+    Local,
+}
+
+/// Merges observed windows into the cache content. `None` when nothing was accepted, so
+/// `fetchedAt` is never advanced without new data. Unknown fields are kept.
+fn merge_claude_windows(prev: &Map<String, Value>, incoming: &ClaudeWindows, now: f64, sampled_at: f64, from: Observed) -> Option<Map<String, Value>> {
+    let observed_at = if sampled_at > MIN_VALID_TS { sampled_at } else { now };
+    let sane = |ts: Option<f64>| ts.filter(|t| *t <= now + CLOCK_SKEW_MS).unwrap_or(0.0);
+    let last_fetched = sane(num(prev.get("fetchedAt")));
+    let seen_at = |w: &Value| match num(w.get("sampledAt")) {
+        Some(ts) => sane(Some(ts)),
+        None => last_fetched,
+    };
+
+    let mut providers = prev.get("providers").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut claude = providers.get("claude").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut windows = claude.get("windows").and_then(Value::as_object).cloned().unwrap_or_default();
+    windows.retain(|_, w| w.is_object());
+
+    if from == Observed::Local {
+        let latest = windows.values().map(seen_at).fold(last_fetched, f64::max);
+        if observed_at > now + CLOCK_SKEW_MS || observed_at < latest + LOCAL_NEWER_MARGIN_MS {
+            return None;
+        }
+    }
+
+    let mut accepted = false;
+    for (name, w) in incoming {
+        let mut resets_at = w.resets_at;
+        // The previous reading, if it is still valid (not past its reset time).
+        let live = windows.get(name).filter(|old| {
+            num(old.get("used")).is_some() && normalize_ts(old.get("resetsAt")).is_none_or(|r| r > now)
+        });
+        match from {
+            Observed::Cli { approximate } => {
+                if live.is_some_and(|old| seen_at(old) > observed_at) {
+                    continue;
+                }
+                if resets_at.is_none() && (approximate || w.used > 0.0) {
+                    resets_at = live.and_then(|old| normalize_ts(old.get("resetsAt")));
+                }
+            }
+            // Already over, or a value without a reset time that would replace a real reading.
+            Observed::Local if resets_at.map_or(live.is_some(), |r| r <= now) => continue,
+            Observed::Local => {}
+        }
+        windows.insert(
+            name.clone(),
+            json!({ "used": w.used, "resetsAt": ts_value(resets_at), "sampledAt": ts_value(Some(observed_at)) }),
+        );
+        accepted = true;
+    }
+    if !accepted {
+        return None;
+    }
+    claude.insert("windows".into(), Value::Object(windows));
+    providers.insert("claude".into(), Value::Object(claude));
+    let mut next = prev.clone();
+    next.insert("fetchedAt".into(), ts_value(Some(last_fetched.max(observed_at))));
+    if from != Observed::Local {
+        next.insert("error".into(), Value::Null);
+        next.insert("errorCode".into(), Value::Null);
+        // Only a real CLI run proves it is installed.
+        next.insert("notInstalled".into(), json!(false));
+    }
+    next.insert("providers".into(), Value::Object(providers));
+    Some(next)
+}
+
+/// Copies a newer `.claude.json` reading into `claude.json`. Returns whether it changed.
+fn sync_claude_local(dir: &Path, local: &ClaudeLocal) -> io::Result<bool> {
+    let file = cache_file_in(dir, "claude");
+    let merge = || {
+        let cur = match read_cache(&file) {
+            CacheRead::Valid(m) => m,
+            CacheRead::Missing => Map::new(),
+            CacheRead::Corrupt(_) => return None,
+        };
+        merge_claude_windows(&cur, &local.windows, now_ms() as f64, local.fetched_at, Observed::Local)
+    };
+    // Usually nothing is newer: find out without the lock first.
+    if merge().is_none() {
+        return Ok(false);
+    }
+    let Some(_guard) = try_acquire_lock(&lock_file_in(dir, "claude"), LOCK_TTL)? else { return Ok(false) };
+    let Some(next) = merge() else { return Ok(false) };
+    write_json_atomic(&file, &Value::Object(next))?;
+    Ok(true)
+}
+
+/// Identifies the installed CLI build so an update lifts the block. Must equal `binSignature` in
+/// lib/providers.js: apps that disagree would each try the blocked CLI again and spend tokens.
+fn bin_signature(bin: &Path) -> Option<String> {
+    let real = fs::canonicalize(bin).ok()?;
+    let meta = fs::metadata(&real).ok()?;
+    let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    // Node's stat.mtimeMs: seconds * 1000 + nanoseconds / 1e6, as a double.
+    let mtime_ms = mtime.as_secs() as f64 * 1000.0 + f64::from(mtime.subsec_nanos()) / 1e6;
+    let real = real.to_string_lossy();
+    let real = real.strip_prefix(r"\\?\").unwrap_or(&real);
+    let digest = Sha256::digest(format!("{real}|{mtime_ms}|{}", meta.len()).as_bytes());
+    Some(digest.iter().take(8).map(|b| format!("{b:02x}")).collect())
+}
+
+/// [`bin_signature`] plus `@x.y.z` when the version is known: a wrapper or Volta shim keeps the
+/// same file across upgrades. Same format as `binSignature` in lib/providers.js.
+fn cli_signature(bin: &Path, version: Option<[u64; 3]>) -> Option<String> {
+    let file = bin_signature(bin)?;
+    Some(match version {
+        Some([a, b, c]) => format!("{file}@{a}.{b}.{c}"),
+        None => file,
+    })
+}
+
+/// Whether `sig` is on the block list. Without a version this time, any entry of the same file counts.
+fn sig_listed(sigs: &[String], sig: &str) -> bool {
+    sigs.iter().any(|s| s == sig || (!sig.contains('@') && s.strip_prefix(sig).is_some_and(|rest| rest.starts_with('@'))))
+}
+
+fn claude_gate_file(dir: &Path) -> PathBuf {
+    dir.join("claude-gate.json")
+}
+
+fn read_claude_gate(dir: &Path) -> Map<String, Value> {
+    match read_cache(&claude_gate_file(dir)) {
+        CacheRead::Valid(m) => m,
+        _ => Map::new(),
+    }
+}
+
+/// Fields missing from `claude.json` (corrupt, or recreated by the hook) fall back to the gate file;
+/// the blocked CLI lists of both files are combined.
+fn with_claude_gate(dir: &Path, data: Map<String, Value>) -> Map<String, Value> {
+    let mut m = read_claude_gate(dir);
+    let sigs = blocked_sigs(&[&m, &data]);
+    m.extend(data);
+    if !sigs.is_empty() {
+        m.insert("unsupportedCli".into(), Value::Bool(true));
+        m.insert("unsupportedCliSigs".into(), json!(sigs));
+        m.insert("unsupportedCliSig".into(), Value::Null);
+    }
+    m
+}
+
+/// Builds of `claude` that spent tokens, oldest first. The former single `unsupportedCliSig` field
+/// is read too.
+fn blocked_sigs(records: &[&Map<String, Value>]) -> Vec<String> {
+    let mut sigs: Vec<String> = Vec::new();
+    for r in records {
+        let list = r.get("unsupportedCliSigs").and_then(Value::as_array).into_iter().flatten();
+        for sig in r.get("unsupportedCliSig").into_iter().chain(list).filter_map(Value::as_str) {
+            if !sig.is_empty() && !sigs.iter().any(|s| s == sig) {
+                sigs.push(sig.to_string());
+            }
+        }
+    }
+    sigs.split_off(sigs.len().saturating_sub(CLAUDE_MAX_BLOCKED_SIGS))
+}
+
+/// Merges `patch` into the gate file (a 429 must not erase an unsupported-CLI block). Best effort.
+fn save_claude_gate(dir: &Path, patch: &[(&'static str, Value)]) {
+    let next = merged(&read_claude_gate(dir), patch.to_vec());
+    let saved = serde_json::to_vec_pretty(&next)
+        .map_err(io::Error::other)
+        .and_then(|body| write_atomic(&claude_gate_file(dir), &body, Some(0o600)));
+    if let Err(e) = saved {
+        eprintln!("quotarings: could not write claude-gate.json: {e}");
+    }
+}
+
+fn is_unsupported_cli(m: &Map<String, Value>) -> bool {
+    m.get("unsupportedCli") == Some(&Value::Bool(true))
+}
+
+/// A pause caused by an old build. With no CLI at all there is nothing to wait for.
+fn unsupported_pause(m: &Map<String, Value>) -> bool {
+    match str_field(m, "backoffCode") {
+        Some(code) => code == codes::UNSUPPORTED_CLI,
+        None => is_unsupported_cli(m),
+    }
+}
+
+/// Whether polling is blocked because the CLI would spend tokens (for display; the binary itself
+/// is compared when refreshing). `cliSig` is the CLI used by the last query.
+fn claude_blocked(gated: &Map<String, Value>, now: f64) -> bool {
+    // `cliSig: null` means there was no CLI to run at the last check (absent means not known yet).
+    let no_cli = gated.get("notInstalled") == Some(&Value::Bool(true)) || gated.get("cliSig") == Some(&Value::Null);
+    if !is_unsupported_cli(gated) || no_cli {
+        return false;
+    }
+    let sigs = blocked_sigs(&[gated]);
+    if sigs.is_empty() {
+        return num(gated.get("backoffUntil")).is_some_and(|u| u > now);
+    }
+    str_field(gated, "cliSig").is_none_or(|cur| sig_listed(&sigs, &cur))
+}
+
+#[derive(Debug, PartialEq)]
+enum Gate {
+    Run,
+    /// Automatic polling is resting.
+    Skip,
+    /// Forced, but this very CLI spent tokens recently: report the same error without running it.
+    Replay,
+}
+
+/// Whether automatic polling is still resting. Absurdly distant values are ignored.
+fn backoff_waiting(prev: &Map<String, Value>, now: i64) -> bool {
+    let max_until = (now + CLAUDE_UNSUPPORTED_BACKOFF_MS) as f64 + CLOCK_SKEW_MS;
+    num(prev.get("backoffUntil")).is_some_and(|u| u > now as f64 && u <= max_until)
+}
+
+/// Whether the blocked CLI's version was checked within the interval and its file is unchanged,
+/// so that not even `--version` needs to run.
+fn blocked_probe_fresh(data: &Map<String, Value>, bin: Option<&Path>, now: i64, refresh_ms: i64) -> bool {
+    let at = int_field(data, "versionCheckedAt");
+    let Some(bin) = bin else { return false };
+    if !is_unsupported_cli(data) || data.get("notInstalled") == Some(&Value::Bool(true)) {
+        return false;
+    }
+    if at <= 0 || now < at || now - at >= refresh_ms {
+        return false;
+    }
+    str_field(data, "cliSig").is_some_and(|cli| {
+        sig_listed(&blocked_sigs(&[data]), &cli) && cli.split('@').next() == bin_signature(bin).as_deref()
+    })
+}
+
+/// `sig` identifies the CLI about to run. A build that is not on the block list (an upgrade) still
+/// honours the 429 / timeout back-off.
+fn claude_gate(prev: &Map<String, Value>, sig: Option<&str>, force: bool, now: i64) -> Gate {
+    let waiting = backoff_waiting(prev, now);
+    if is_unsupported_cli(prev) {
+        let sigs = blocked_sigs(&[prev]);
+        let blocked = if sigs.is_empty() { waiting } else { sig.is_some_and(|s| sig_listed(&sigs, s)) };
+        if blocked {
+            // A missing back-off was cleared by another CLI's success: still do not run this one.
+            let cleared = prev.get("backoffUntil").is_none_or(Value::is_null);
+            return match force {
+                false => Gate::Skip, // never retried automatically until the CLI changes
+                true if waiting || cleared => Gate::Replay,
+                // Nor does the expiry of a 429 / timeout pause that another CLI left behind.
+                true if str_field(prev, "backoffCode").is_some_and(|c| c != codes::UNSUPPORTED_CLI) => Gate::Replay,
+                true => Gate::Run,
+            };
+        }
+    }
+    // A pause left by an old build does not hold back an upgrade; 429 / timeout pauses hold everyone.
+    let sigs = blocked_sigs(&[prev]);
+    let upgraded = str_field(prev, "backoffCode").as_deref() == Some(codes::UNSUPPORTED_CLI)
+        && !sigs.is_empty()
+        && sig.is_some_and(|s| !sig_listed(&sigs, s));
+    if waiting && !force && !upgraded {
+        Gate::Skip
+    } else {
+        Gate::Run
+    }
+}
+
+/// `prior` is the list of already blocked builds.
+fn claude_backoff_fields(code: &str, sig: Option<&str>, mut prior: Vec<String>, now: i64) -> Vec<(&'static str, Value)> {
+    match code {
+        codes::UNSUPPORTED_CLI => {
+            if let Some(sig) = sig {
+                prior.retain(|s| s != sig);
+                prior.push(sig.to_string());
+                prior.drain(..prior.len().saturating_sub(CLAUDE_MAX_BLOCKED_SIGS));
+            }
+            vec![
+                ("unsupportedCli", json!(true)),
+                ("unsupportedCliSigs", json!(prior)),
+                ("unsupportedCliSig", Value::Null),
+                ("backoffUntil", json!(now + CLAUDE_UNSUPPORTED_BACKOFF_MS)),
+                ("backoffCode", json!(code)),
+            ]
+        }
+        codes::RATE_LIMITED => vec![("backoffUntil", json!(now + CLAUDE_RATE_LIMIT_BACKOFF_MS)), ("backoffCode", json!(code))],
+        codes::TIMEOUT => vec![("backoffUntil", json!(now + CLAUDE_TIMEOUT_BACKOFF_MS)), ("backoffCode", json!(code))],
+        _ => vec![],
+    }
+}
+
+/// Claims for unreadable cache files, which cannot record them: keeps the interval and back-off
+/// at least within this process.
+static MEMORY_CLAIMS: Mutex<BTreeMap<PathBuf, Map<String, Value>>> = Mutex::new(BTreeMap::new());
+
+fn memory_claims() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, Map<String, Value>>> {
+    MEMORY_CLAIMS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps a private copy of an unreadable cache file before real data replaces it.
+fn backup_corrupt(file: &Path) -> io::Result<()> {
+    let backup = file.with_extension("json.corrupt");
+    fs::copy(file, &backup)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&backup, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// [`refresh_source_in`] for Claude. Differences: the hook writes the same file, so results are
+/// merged per window; `cli_poll: false` means the CLI is only run when forced; and failures that
+/// could cost tokens or hit rate limits pause automatic polling (also recorded in
+/// `claude-gate.json`).
+pub fn refresh_claude_in<F>(
+    dir: &Path,
+    opts: RefreshOpts,
+    cli_poll: bool,
+    local: Option<&ClaudeLocal>,
+    bin: Option<&Path>,
+    fetch: F,
+) -> Result<bool, UsageError>
+where
+    F: FnOnce(&Path, Option<[u64; 3]>) -> Result<ClaudeUsage, UsageError>,
+{
+    // Supplementary data: a failure here must not stop the CLI query.
+    let synced = local.is_some_and(|l| sync_claude_local(dir, l).unwrap_or(false));
+    if !cli_poll && !opts.force {
+        return Ok(synced);
+    }
+    let file = cache_file_in(dir, "claude");
+    let lock = lock_file_in(dir, "claude");
+    let claim_wait = if opts.force { Duration::from_secs(3) } else { Duration::ZERO };
+
+    let started_at;
+    let my_gen;
+    let replay;
+    // The version probe spawns a process, so it happens before the lock (the hook waits only 2 s).
+    if !opts.force {
+        let seen = match read_cache(&file) {
+            CacheRead::Valid(m) => m,
+            CacheRead::Missing => Map::new(),
+            CacheRead::Corrupt(_) => memory_claims().get(&file).cloned().unwrap_or_default(),
+        };
+        let seen = with_claude_gate(dir, seen);
+        let last = int_field(&seen, "checkedAt");
+        let now = now_ms();
+        if last > 0 && now >= last && now - last < opts.refresh_ms {
+            return Ok(synced);
+        }
+        // No process at all during a 429 / timeout pause; an old build's pause must still notice upgrades.
+        if backoff_waiting(&seen, now) && !unsupported_pause(&seen) {
+            return Ok(synced);
+        }
+        if blocked_probe_fresh(&seen, bin, now, opts.refresh_ms) {
+            return Ok(synced);
+        }
+    }
+    let version = bin.and_then(|b| probe_claude_version(b, &claude_work_dir(dir), isolated_home().as_deref()));
+    let sig = bin.and_then(|b| cli_signature(b, version));
+    {
+        let Some(_guard) = acquire_lock(&lock, LOCK_TTL, claim_wait).map_err(UsageError::write)? else {
+            return Ok(synced);
+        };
+        let (prev, corrupt) = match read_cache(&file) {
+            CacheRead::Valid(m) => (m, false),
+            CacheRead::Missing => (Map::new(), false),
+            CacheRead::Corrupt(_) => (memory_claims().get(&file).cloned().unwrap_or_default(), true),
+        };
+        // What `claude.json` itself holds, without the gate file fields.
+        let stored = (!corrupt).then(|| prev.clone());
+        let prev = with_claude_gate(dir, prev);
+        started_at = now_ms();
+        let last = int_field(&prev, "checkedAt");
+        if !opts.force && last > 0 && started_at >= last && started_at - last < opts.refresh_ms {
+            return Ok(synced);
+        }
+        // Without a CLI nothing can run, so "not installed" is recorded right away.
+        let gate = if bin.is_none() && unsupported_pause(&prev) {
+            Gate::Run
+        } else {
+            claude_gate(&prev, sig.as_deref(), opts.force, started_at)
+        };
+        replay = match gate {
+            Gate::Skip => {
+                let Some(sig) = sig.as_ref().filter(|s| sig_listed(&blocked_sigs(&[&prev]), s)) else {
+                    return Ok(synced);
+                };
+                // A blocked build: show `blocked` / installed at once and note when it was checked.
+                let patch = vec![("cliSig", json!(sig)), ("notInstalled", json!(false)), ("versionCheckedAt", json!(started_at))];
+                let Some(stored) = stored else {
+                    let mut claims = memory_claims();
+                    let claim = claims.entry(file).or_default();
+                    claim.extend(patch.into_iter().map(|(k, v)| (k.to_string(), v)));
+                    return Ok(synced);
+                };
+                let changed = stored.is_empty()
+                    || str_field(&stored, "cliSig").as_ref() != Some(sig)
+                    || stored.get("notInstalled") == Some(&Value::Bool(true));
+                write_json_atomic(&file, &merged(&stored, patch)).map_err(UsageError::write)?;
+                return Ok(changed || synced);
+            }
+            Gate::Replay => true,
+            Gate::Run => false,
+        };
+        my_gen = gen_field(&prev, "claimGen").max(gen_field(&prev, "fetchedGen")) + 1;
+        let claim = merged(
+            &prev,
+            vec![("checkedAt", json!(started_at)), ("claimGen", json!(my_gen)), ("cliSig", json!(sig))],
+        );
+        match claim {
+            Value::Object(m) if corrupt => {
+                memory_claims().insert(file.clone(), m);
+            }
+            claim => write_json_atomic(&file, &claim).map_err(UsageError::write)?,
+        }
+    }
+
+    // The lock is not held here: the hook must be able to write while the CLI runs.
+    let result = match bin {
+        _ if replay => Err(unsupported_cli_error()),
+        None => Err(UsageError::new(codes::NOT_INSTALLED, "claude not found")),
+        Some(_) if claude_too_old(version) => Err(unsupported_cli_error()),
+        Some(b) => fetch(b, version),
+    };
+
+    let Some(_guard) = acquire_lock(&lock, LOCK_TTL, Duration::from_secs(5)).map_err(UsageError::write)? else {
+        return Err(UsageError::new(codes::WRITE_ERROR, "could not lock claude.lock to save results"));
+    };
+    let now = now_ms();
+    let read = read_cache(&file);
+    let known = match &read {
+        CacheRead::Valid(m) => m.clone(),
+        CacheRead::Missing => Map::new(),
+        CacheRead::Corrupt(_) => memory_claims().get(&file).cloned().unwrap_or_default(),
+    };
+    let mut blocked = blocked_sigs(&[&with_claude_gate(dir, known)]);
+    let backoff = match &result {
+        Err(e) if !replay => claude_backoff_fields(e.code, sig.as_deref(), blocked.clone(), now),
+        _ => vec![],
+    };
+    if !backoff.is_empty() {
+        save_claude_gate(dir, &backoff);
+    }
+    let cur = match read {
+        CacheRead::Valid(m) => m,
+        CacheRead::Missing => Map::new(),
+        CacheRead::Corrupt(msg) => {
+            if result.is_err() {
+                eprintln!("quotarings: {} unreadable, leaving it untouched: {msg}", file.display());
+                let mut claims = memory_claims();
+                let claim = claims.entry(file).or_default();
+                claim.insert("checkedAt".into(), json!(now));
+                claim.insert("claimGen".into(), json!(my_gen));
+                claim.extend(backoff.into_iter().map(|(k, v)| (k.to_string(), v)));
+                return Ok(true);
+            }
+            backup_corrupt(&file).map_err(UsageError::write)?;
+            Map::new()
+        }
+    };
+    memory_claims().remove(&file);
+
+    let checked_at = json!(now.max(int_field(&cur, "checkedAt")));
+    let superseded = gen_field(&cur, "fetchedGen") > my_gen; // claimed after us, finished before us
+    let next = match result {
+        _ if superseded => return Ok(true),
+        Ok(usage) => {
+            // Only the file that succeeded leaves the block list (all its `@version` entries).
+            let base = sig.as_deref().and_then(|s| s.split('@').next());
+            blocked.retain(|s| s.split('@').next() != base);
+            let gate = vec![
+                ("unsupportedCli", json!(!blocked.is_empty())),
+                ("unsupportedCliSigs", json!(blocked)),
+                ("unsupportedCliSig", Value::Null),
+            ];
+            let _ = fs::remove_file(claude_gate_file(dir));
+            if !blocked.is_empty() {
+                save_claude_gate(dir, &gate);
+            }
+            let from = Observed::Cli { approximate: usage.approximate };
+            let base = merge_claude_windows(&cur, &usage.windows, now as f64, usage.sampled_at, from);
+            let next = merged(
+                base.as_ref().unwrap_or(&cur),
+                vec![
+                    ("checkedAt", checked_at),
+                    ("claimGen", json!(gen_field(&cur, "claimGen").max(my_gen))),
+                    ("fetchedGen", json!(my_gen)),
+                    ("error", Value::Null),
+                    ("errorCode", Value::Null),
+                    ("notInstalled", json!(false)),
+                    ("backoffUntil", Value::Null),
+                    ("backoffCode", Value::Null),
+                ],
+            );
+            match next {
+                Value::Object(m) => merged(&m, gate),
+                other => other,
+            }
+        }
+        // The hook delivered a value meanwhile: keep it, but the pause must still be recorded.
+        Err(_) if int_field(&cur, "fetchedAt") > started_at => {
+            if backoff.is_empty() {
+                return Ok(true);
+            }
+            merged(&cur, [vec![("checkedAt", checked_at)], backoff].concat())
+        }
+        Err(e) => {
+            let not_installed = e.code == codes::NOT_INSTALLED;
+            let (error, code) = if not_installed {
+                (Value::Null, Value::Null)
+            } else {
+                (json!(short_error(&e.message)), json!(e.code))
+            };
+            let fields = vec![
+                ("checkedAt", checked_at),
+                ("error", error),
+                ("errorCode", code),
+                ("notInstalled", json!(not_installed)),
+            ];
+            merged(&cur, [backoff, fields].concat())
+        }
+    };
+    write_json_atomic(&file, &next).map_err(UsageError::write)?;
+    Ok(true)
 }
 
 // ---------- refresh ----------
@@ -1058,7 +1995,7 @@ where
     F: FnOnce() -> Outcome,
 {
     if source == "claude" || !SOURCES.contains(&source) {
-        return Ok(false); // claude.json is written by the status-line hook
+        return Ok(false); // claude.json has other writers too: see refresh_claude_in
     }
     let file = cache_file_in(dir, source);
     let lock = lock_file_in(dir, source);
@@ -1107,9 +2044,7 @@ where
                 eprintln!("quotarings: {} unreadable, leaving it untouched: {msg}", file.display());
                 return Ok(true);
             };
-            // Keep a copy of the unreadable file before replacing it with real data.
-            let backup = file.with_extension("json.corrupt");
-            fs::copy(&file, &backup).map_err(UsageError::write)?;
+            backup_corrupt(&file).map_err(UsageError::write)?;
             Map::new()
         }
     };
@@ -1154,7 +2089,7 @@ where
             &cur,
             vec![
                 ("checkedAt", json!(checked_at)),
-                ("error", json!(e.message)),
+                ("error", json!(short_error(&e.message))),
                 ("errorCode", json!(e.code)),
                 ("notInstalled", json!(false)),
             ],
@@ -1164,19 +2099,38 @@ where
     Ok(true)
 }
 
-pub fn refresh_source(source: &str, force: bool, refresh_ms: i64) -> Result<bool, UsageError> {
-    let bin_name = if source == "codex" { "codex" } else { "agy" };
-    refresh_source_in(&cache_dir(), source, RefreshOpts { force, refresh_ms }, || match resolve_bin(bin_name) {
-        None => Outcome::NotInstalled,
-        Some(bin) if source == "codex" => fetch_codex(&bin, CODEX_TIMEOUT).into(),
-        Some(bin) => fetch_agy(&bin, AGY_TIMEOUT).into(),
-    })
+/// `claude_cli_poll` only matters for `"claude"` (see [`refresh_claude_in`]).
+pub fn refresh_source(source: &str, force: bool, refresh_ms: i64, claude_cli_poll: bool) -> Result<bool, UsageError> {
+    let dir = cache_dir();
+    let opts = RefreshOpts { force, refresh_ms };
+    match source {
+        "claude" => {
+            let local = read_claude_local(&claude_config_file(), false);
+            let bin = if claude_cli_poll || force { resolve_bin("claude") } else { None };
+            refresh_claude_in(&dir, opts, claude_cli_poll, local.as_ref(), bin.as_deref(), |b, v| fetch_claude(b, CLAUDE_TIMEOUT, v))
+        }
+        "codex" => refresh_source_in(&dir, source, opts, || match resolve_bin("codex") {
+            None => Outcome::NotInstalled,
+            Some(bin) => fetch_codex(&bin, CODEX_TIMEOUT).into(),
+        }),
+        "agy" => refresh_source_in(&dir, source, opts, || match resolve_bin("agy") {
+            None => Outcome::NotInstalled,
+            Some(bin) => fetch_agy(&bin, AGY_TIMEOUT).into(),
+        }),
+        _ => Ok(false),
+    }
 }
 
-pub fn refresh_all(force: bool, refresh_ms: i64) -> UsageSnapshot {
-    let handles: Vec<_> = ["codex", "agy"]
+/// Refreshes every source in parallel. `force` applies to Codex and Antigravity only: Claude
+/// always keeps its own interval and back-off (429, CLI versions that would spend tokens), the
+/// same way `bin/ai-usage.js` treats a plain refresh.
+pub fn refresh_all(force: bool, refresh_ms: i64, claude_cli_poll: bool) -> UsageSnapshot {
+    let handles: Vec<_> = SOURCES
         .into_iter()
-        .map(|s| (s, thread::spawn(move || refresh_source(s, force, refresh_ms))))
+        .map(|s| {
+            let (force, refresh_ms) = if s == "claude" { (false, CLAUDE_REFRESH_MS) } else { (force, refresh_ms) };
+            (s, thread::spawn(move || refresh_source(s, force, refresh_ms, claude_cli_poll)))
+        })
         .collect();
     for (s, h) in handles {
         match h.join() {
@@ -1266,7 +2220,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         fs::write(cache_file_in(d.path(), "agy"), "{ not json").unwrap();
-        let snap = load_all_in(d.path(), now);
+        let snap = load_all_in(d.path(), now, None);
         let codex = &snap.providers["codex"];
         assert!(codex.windows["5h"].stale);
         assert_eq!(codex.windows["5h"].used, None);
@@ -1274,7 +2228,7 @@ pub(crate) mod tests {
         assert_eq!(codex.plan.as_deref(), Some("plus"));
         assert_eq!(snap.sources["codex"].error_code.as_deref(), Some("timeout"));
         assert_eq!(snap.sources["agy"].error_code.as_deref(), Some(codes::PARSE_ERROR));
-        assert_eq!(snap.sources["claude"], SourceMeta { fetched_at: None, checked_at: None, error: None, error_code: None, not_installed: false });
+        assert_eq!(snap.sources["claude"], SourceMeta { fetched_at: None, checked_at: None, error: None, error_code: None, not_installed: false, blocked: false });
     }
 
     #[test]
@@ -1571,6 +2525,586 @@ pub(crate) mod tests {
             fs::create_dir_all(d.path().join(".nvm/versions/node").join(v).join("bin")).unwrap();
         }
         assert_eq!(nvm_bin_dirs(d.path()), vec![d.path().join(".nvm/versions/node/v20.10.0/bin")]);
+    }
+
+    // ---------- Claude ----------
+
+    const HOUR: i64 = 3_600_000;
+
+    fn iso(ms: i64) -> String {
+        DateTime::from_timestamp_millis(ms).unwrap().to_rfc3339()
+    }
+
+    /// Like the real file: account details and amounts sit next to the numbers we want.
+    fn claude_config(fetched_at: i64) -> Value {
+        json!({
+            "oauthAccount": { "accountUuid": "SECRET-UUID", "emailAddress": "secret@example.com" },
+            "cachedUsageUtilization": {
+                "fetchedAtMs": fetched_at,
+                "accountUuid": "SECRET-UUID",
+                "utilization": {
+                    "five_hour": { "utilization": 21, "resets_at": iso(now_ms() + 2 * HOUR), "limit_dollars": 999 },
+                    "seven_day": { "utilization": 43, "utilization_precise": 43.4, "resets_at": iso(now_ms() + 50 * HOUR) },
+                    "seven_day_opus": { "utilization": 77, "resets_at": null },
+                    "extra_usage": { "used_credits": 12345 }
+                }
+            }
+        })
+    }
+
+    fn local_of(config: &Value) -> Option<ClaudeLocal> {
+        extract_claude_local(config.to_string().as_bytes())
+    }
+
+    fn usage(used: f64) -> ClaudeUsage {
+        let windows = [("5h".to_string(), ClaudeWindow { used, resets_at: None })].into();
+        ClaudeUsage { windows, sampled_at: now_ms() as f64, approximate: true }
+    }
+
+    fn claude_opts(force: bool) -> RefreshOpts {
+        RefreshOpts { force, refresh_ms: CLAUDE_REFRESH_MS }
+    }
+
+    /// Makes the last check look older than the polling interval.
+    fn expire_interval(file: &Path) {
+        let mut v = read_json(file);
+        v["checkedAt"] = json!(now_ms() - 6 * 60_000);
+        if v.get("versionCheckedAt").is_some() {
+            v["versionCheckedAt"] = v["checkedAt"].clone();
+        }
+        fs::write(file, v.to_string()).unwrap();
+    }
+
+    #[test]
+    fn claude_config_paths_follow_env() {
+        let home = Path::new("/h");
+        let paths = |vars: &[(&str, &str)]| {
+            claude_config_paths(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v)), home)
+        };
+        let expect = |dir: &str, file: &str| (PathBuf::from(dir), PathBuf::from(file));
+        assert_eq!(paths(&[]), (home.join(".claude"), home.join(".claude.json")));
+        assert_eq!(paths(&[("CLAUDE_CONFIG_DIR", "")]).0, home.join(".claude"));
+        let custom = Path::new("/cfg");
+        assert_eq!(paths(&[("CLAUDE_CONFIG_DIR", "/cfg")]), (custom.to_path_buf(), custom.join(".claude.json")));
+        assert_eq!(
+            paths(&[("CLAUDE_CONFIG_DIR", "/cfg"), ("AI_USAGE_HOME", "/h")]),
+            (home.join(".claude"), home.join(".claude.json")),
+            "isolation wins"
+        );
+        assert_eq!(paths(&[("CLAUDE_CONFIG_DIR", "/cfg"), ("AI_USAGE_CLAUDE_CONFIG_FILE", "/t/x.json")]), expect("/cfg", "/t/x.json"));
+    }
+
+    #[test]
+    fn claude_local_usage_is_whitelisted_and_must_be_newer() {
+        let now = now_ms();
+        let local = local_of(&claude_config(now - 5000)).unwrap();
+        assert_eq!(local.windows.keys().collect::<Vec<_>>(), ["5h", "weekly"]);
+        assert_eq!(local.windows["weekly"].used, 43.4);
+        assert!(local.windows["5h"].resets_at.unwrap() > now as f64);
+        let mut no_time = claude_config(now);
+        no_time["cachedUsageUtilization"]["fetchedAtMs"] = Value::Null;
+        assert_eq!(local_of(&no_time), None, "unknown observation time");
+        assert_eq!(local_of(&json!({ "projects": {} })), None);
+
+        let d = TempDir::new("claude-local");
+        let f = cache_file_in(d.path(), "claude");
+        let measured = |at: i64| {
+            json!({ "checkedAt": at, "fetchedAt": at, "claimGen": 2, "custom": 1, "providers": { "claude": { "plan": "max", "windows": {
+                "5h": { "used": 50, "resetsAt": now + HOUR, "sampledAt": at } } } } })
+            .to_string()
+        };
+        // load_all merges for display only
+        fs::write(&f, measured(now - 60_000)).unwrap();
+        let snap = load_all_in(d.path(), now as f64, Some(&local));
+        assert_eq!(snap.providers["claude"].windows["5h"].used, Some(21.0));
+        assert_eq!(snap.providers["claude"].plan.as_deref(), Some("max"));
+        assert_eq!(snap.sources["claude"].fetched_at, Some(local.fetched_at));
+        assert_eq!(fs::read_to_string(&f).unwrap(), measured(now - 60_000), "nothing written");
+        // older than (or as old as) the cached reading, or from the future → ignored
+        for (cached, observed) in [(now - 60_000, now - 600_000), (now - 5000, now - 5000), (now - 60_000, now + HOUR)] {
+            fs::write(&f, measured(cached)).unwrap();
+            let l = local_of(&claude_config(observed)).unwrap();
+            assert_eq!(load_all_in(d.path(), now as f64, Some(&l)).providers["claude"].windows["5h"].used, Some(50.0));
+            assert!(!sync_claude_local(d.path(), &l).unwrap());
+        }
+
+        // a value without a reset time never replaces a live reading
+        fs::write(&f, measured(now - 60_000)).unwrap();
+        let mut config = claude_config(now - 2000);
+        config["cachedUsageUtilization"]["utilization"]["five_hour"]["resets_at"] = Value::Null;
+        // cli_poll off: the local value is still synced, the CLI is not run
+        let synced = refresh_claude_in(d.path(), claude_opts(false), false, local_of(&config).as_ref(), None, |_, _| unreachable!());
+        assert!(synced.unwrap());
+        let raw = fs::read_to_string(&f).unwrap();
+        let v = read_json(&f);
+        assert_eq!(v["providers"]["claude"]["windows"]["5h"]["used"], json!(50));
+        assert_eq!(v["providers"]["claude"]["windows"]["weekly"]["used"], json!(43.4));
+        assert_eq!(v["fetchedAt"], json!(now - 2000), "observation time, not now");
+        assert_eq!((&v["claimGen"], &v["custom"]), (&json!(2), &json!(1)));
+        for secret in ["SECRET", "secret@", "limit_dollars", "used_credits", "opus"] {
+            assert!(!raw.contains(secret), "{secret} leaked");
+        }
+    }
+
+    #[test]
+    fn claude_cli_values_replace_older_but_not_newer_readings() {
+        let now = now_ms() as f64;
+        let resets = now + 7_200_000.0;
+        let prev = json!({ "fetchedAt": now - 1000.0, "providers": { "claude": { "windows": {
+            "5h": { "used": 80, "resetsAt": resets, "sampledAt": now - 1000.0 } } } } });
+        let prev = prev.as_object().unwrap();
+        let from = Observed::Cli { approximate: true };
+        let m = merge_claude_windows(prev, &usage(3.0).windows, now, now, from).unwrap();
+        let w = &m["providers"]["claude"]["windows"]["5h"];
+        assert_eq!(w["used"], json!(3.0), "a lower value from the server counts");
+        assert_eq!(w["resetsAt"], ts_value(Some(resets)), "text output keeps the known reset time");
+        assert_eq!(merge_claude_windows(prev, &usage(3.0).windows, now, now - 60_000.0, from), None);
+    }
+
+    #[test]
+    fn claude_refresh_respects_interval_poll_setting_and_unsupported_cli() {
+        let d = TempDir::new("claude-unsupported");
+        let f = cache_file_in(d.path(), "claude");
+        let bin = d.path().join("claude");
+        fs::write(&bin, "old version").unwrap();
+        let runs = std::cell::Cell::new(0);
+        let refresh = |force, poll, result: Result<ClaudeUsage, UsageError>| {
+            refresh_claude_in(d.path(), claude_opts(force), poll, None, Some(&bin), |_, _| {
+                runs.set(runs.get() + 1);
+                result
+            })
+            .unwrap()
+        };
+        assert!(!refresh(false, false, Ok(usage(1.0))), "auto-poll off");
+        assert_eq!(runs.get(), 0);
+        assert!(refresh(false, true, Ok(usage(12.0))));
+        assert!(!refresh(false, true, Ok(usage(13.0))), "inside the interval");
+        assert_eq!(runs.get(), 1);
+        assert_eq!(read_json(&f)["providers"]["claude"]["windows"]["5h"]["used"], json!(12.0));
+
+        expire_interval(&f);
+        assert!(refresh(false, true, Err(unsupported_cli_error())));
+        assert_eq!(runs.get(), 2);
+        let v = read_json(&f);
+        assert_eq!((&v["errorCode"], &v["unsupportedCli"]), (&json!("unsupported_cli"), &json!(true)));
+        assert_eq!(v["unsupportedCliSigs"], json!([bin_signature(&bin).unwrap()]));
+        assert!(v["backoffUntil"].as_i64().unwrap() > now_ms() + 5 * HOUR);
+        assert_eq!(v["providers"]["claude"]["windows"]["5h"]["used"], json!(12.0), "last value kept");
+        assert!(load_all_in(d.path(), now_ms() as f64, None).sources["claude"].blocked);
+
+        // blocked both automatically and by hand, even after the hook recreated claude.json
+        let gate = claude_gate_file(d.path());
+        assert_eq!(read_json(&gate)["unsupportedCli"], json!(true));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&gate).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        fs::write(&f, json!({ "checkedAt": 1, "fetchedAt": 1 }).to_string()).unwrap();
+        assert!(load_all_in(d.path(), now_ms() as f64, None).sources["claude"].blocked);
+        assert!(refresh(false, true, Ok(usage(1.0))), "the recreated file lacked cliSig");
+        assert_eq!(read_json(&f)["cliSig"], json!(bin_signature(&bin).unwrap()));
+        assert!(!refresh(false, true, Ok(usage(1.0))), "cliSig already current");
+        assert!(refresh(true, true, Ok(usage(1.0))));
+        assert_eq!(runs.get(), 2, "no more tokens spent");
+        assert_eq!(read_json(&f)["errorCode"], json!("unsupported_cli"));
+
+        // an updated CLI lifts the block
+        expire_interval(&f);
+        fs::write(&bin, "a newer version").unwrap();
+        assert!(refresh(false, true, Ok(usage(34.0))));
+        assert_eq!(runs.get(), 3);
+        let v = read_json(&f);
+        assert_eq!((&v["errorCode"], &v["unsupportedCli"], &v["backoffUntil"]), (&Value::Null, &json!(true), &Value::Null));
+        assert_eq!(v["fetchedGen"], v["claimGen"]);
+        // the old build stays listed, but it is not what runs now
+        assert_eq!(read_json(&gate)["unsupportedCliSigs"], v["unsupportedCliSigs"]);
+        assert!(!load_all_in(d.path(), now_ms() as f64, None).sources["claude"].blocked);
+    }
+
+    #[test]
+    fn claude_rate_limit_backs_off_and_keeps_the_gate() {
+        let d = TempDir::new("claude-429");
+        let f = cache_file_in(d.path(), "claude");
+        let bin = d.path().join("claude");
+        fs::write(&bin, "x").unwrap();
+        // an earlier block of another CLI build must survive the 429
+        fs::write(claude_gate_file(d.path()), json!({ "unsupportedCli": true, "unsupportedCliSig": "old-cli", "backoffUntil": 1 }).to_string()).unwrap();
+        refresh_claude_in(d.path(), claude_opts(false), true, None, Some(&bin), |_, _| Err(rate_limited_error())).unwrap();
+        let v = read_json(&f);
+        assert_eq!(v["errorCode"], json!("rate_limited"));
+        let wait = v["backoffUntil"].as_i64().unwrap() - now_ms();
+        assert!((wait - CLAUDE_RATE_LIMIT_BACKOFF_MS).abs() < 30_000, "{wait}");
+        let gate = read_json(&claude_gate_file(d.path()));
+        assert_eq!((&gate["unsupportedCli"], &gate["unsupportedCliSig"]), (&json!(true), &json!("old-cli")));
+        assert_eq!(gate["backoffUntil"], v["backoffUntil"]);
+
+        // resting: automatic checks wait even after the interval, a forced one runs
+        fs::remove_file(claude_gate_file(d.path())).unwrap();
+        fs::write(&f, json!({ "checkedAt": 1, "backoffUntil": now_ms() + 60_000 }).to_string()).unwrap();
+        assert!(!refresh_claude_in(d.path(), claude_opts(false), true, None, Some(&bin), |_, _| unreachable!()).unwrap());
+        assert!(refresh_claude_in(d.path(), claude_opts(true), true, None, Some(&bin), |_, _| Ok(usage(8.0))).unwrap());
+        assert_eq!(read_json(&f)["backoffUntil"], Value::Null);
+    }
+
+    #[test]
+    fn claude_upgraded_cli_backs_off_and_old_builds_stay_blocked() {
+        let d = TempDir::new("claude-upgrade");
+        let f = cache_file_in(d.path(), "claude");
+        let (old, new) = (d.path().join("claude-old"), d.path().join("claude-new"));
+        fs::write(&old, "old").unwrap();
+        fs::write(&new, "a newer build").unwrap();
+        let run = |bin: &Path, force, result: Result<ClaudeUsage, UsageError>| {
+            let ran = std::cell::Cell::new(false);
+            refresh_claude_in(d.path(), claude_opts(force), true, None, Some(bin), |_, _| {
+                ran.set(true);
+                result
+            })
+            .unwrap();
+            ran.get()
+        };
+        assert!(run(&old, false, Err(unsupported_cli_error())));
+
+        let timeout = UsageError::new(codes::TIMEOUT, "slow");
+        for (error, pause) in [(rate_limited_error(), CLAUDE_RATE_LIMIT_BACKOFF_MS), (timeout, CLAUDE_TIMEOUT_BACKOFF_MS)] {
+            let mut v = read_json(&f);
+            v["checkedAt"] = json!(1);
+            v["backoffUntil"] = json!(now_ms() - 1);
+            fs::write(&f, v.to_string()).unwrap();
+            assert!(run(&new, false, Err(error)));
+            let wait = read_json(&f)["backoffUntil"].as_i64().unwrap() - now_ms();
+            assert!((wait - pause).abs() < 30_000, "{wait}");
+            assert!(!load_all_in(d.path(), now_ms() as f64, None).sources["claude"].blocked);
+            expire_interval(&f);
+            assert!(!run(&new, false, Ok(usage(1.0))), "resting");
+        }
+
+        assert!(run(&new, true, Ok(usage(2.0))));
+        let v = read_json(&f);
+        assert_eq!((&v["unsupportedCli"], &v["backoffUntil"]), (&json!(true), &Value::Null));
+        assert_eq!(v["unsupportedCliSigs"], json!([bin_signature(&old).unwrap()]));
+        assert_eq!(read_json(&claude_gate_file(d.path()))["unsupportedCliSigs"], v["unsupportedCliSigs"]);
+        expire_interval(&f);
+        assert!(!run(&old, false, Ok(usage(3.0))));
+        assert!(!run(&old, true, Ok(usage(3.0))));
+        assert!(load_all_in(d.path(), now_ms() as f64, None).sources["claude"].blocked);
+    }
+
+    #[test]
+    fn claude_old_build_stays_blocked_and_a_removed_cli_shows_at_once() {
+        let d = TempDir::new("claude-return");
+        let f = cache_file_in(d.path(), "claude");
+        let (old, new) = (d.path().join("claude-old"), d.path().join("claude-new"));
+        fs::write(&old, "old").unwrap();
+        fs::write(&new, "a newer build").unwrap();
+        let run = |bin: Option<&Path>, force, result: Result<ClaudeUsage, UsageError>| {
+            let ran = std::cell::Cell::new(false);
+            let changed = refresh_claude_in(d.path(), claude_opts(force), true, None, bin, |_, _| {
+                ran.set(true);
+                result
+            })
+            .unwrap();
+            (changed, ran.get())
+        };
+        let blocked = || load_all_in(d.path(), now_ms() as f64, None).sources["claude"].blocked;
+        assert!(run(Some(&old), false, Err(unsupported_cli_error())).1);
+        expire_interval(&f);
+        assert!(run(Some(&new), true, Err(rate_limited_error())).1);
+
+        // another build's expired 429 pause does not release the old one
+        let mut v = read_json(&f);
+        v["backoffUntil"] = json!(now_ms() - 1);
+        fs::write(&f, v.to_string()).unwrap();
+        assert!(!run(Some(&old), true, Ok(usage(1.0))).1);
+
+        // back on the old build: the skipped automatic check still records which CLI is current
+        let mut v = read_json(&f);
+        v["checkedAt"] = json!(1);
+        v["cliSig"] = json!(bin_signature(&new).unwrap());
+        v["unsupportedCli"] = json!(false);
+        fs::write(&f, v.to_string()).unwrap();
+        assert!(!blocked());
+        assert_eq!(run(Some(&old), false, Ok(usage(1.0))), (true, false));
+        let after = read_json(&f);
+        assert_eq!(after["cliSig"], json!(bin_signature(&old).unwrap()));
+        assert_eq!(after["checkedAt"], json!(1), "only cliSig is written");
+        assert!(blocked());
+
+        // removed CLI: recorded at once, although the unsupported pause has not expired
+        let mut v = read_json(&f);
+        v["backoffUntil"] = json!(now_ms() + HOUR);
+        v["backoffCode"] = json!(codes::UNSUPPORTED_CLI);
+        fs::write(&f, v.to_string()).unwrap();
+        assert_eq!(run(None, false, Ok(usage(1.0))), (true, false));
+        assert_eq!(read_json(&f)["notInstalled"], json!(true));
+        assert!(!blocked(), "not installed is not also blocked");
+    }
+
+    #[test]
+    fn claude_corrupt_cache_is_kept_and_still_rate_limits_us() {
+        let d = TempDir::new("claude-corrupt");
+        let f = cache_file_in(d.path(), "claude");
+        fs::write(&f, "{broken").unwrap();
+        let bin = d.path().join("claude");
+        fs::write(&bin, "x").unwrap();
+        let fail = |_: &Path, _: Option<[u64; 3]>| Err(UsageError::new(codes::CLI_ERROR, "boom"));
+        assert!(refresh_claude_in(d.path(), claude_opts(false), true, None, Some(&bin), fail).unwrap());
+        assert_eq!(fs::read_to_string(&f).unwrap(), "{broken");
+        assert!(!refresh_claude_in(d.path(), claude_opts(false), true, None, Some(&bin), |_, _| unreachable!()).unwrap(), "interval kept in memory");
+        assert!(refresh_claude_in(d.path(), claude_opts(true), true, None, Some(&bin), |_, _| Ok(usage(9.0))).unwrap());
+        assert_eq!(read_json(&f)["providers"]["claude"]["windows"]["5h"]["used"], json!(9.0));
+        assert_eq!(fs::read_to_string(f.with_extension("json.corrupt")).unwrap(), "{broken");
+    }
+
+    #[test]
+    fn hook_value_written_during_the_cli_run_survives() {
+        let d = TempDir::new("claude-hook-race");
+        let f = cache_file_in(d.path(), "claude");
+        let bin = d.path().join("claude");
+        fs::write(&bin, "x").unwrap();
+        refresh_claude_in(d.path(), claude_opts(false), true, None, Some(&bin), |_, _| {
+            assert!(!lock_file_in(d.path(), "claude").exists(), "no lock while the CLI runs");
+            let started = now_ms();
+            let at = started + 50;
+            let mut v = read_json(&f);
+            v["fetchedAt"] = json!(at);
+            v["providers"] = json!({ "claude": { "windows": { "5h": { "used": 66, "resetsAt": at + HOUR, "sampledAt": at } } } });
+            fs::write(&f, v.to_string()).unwrap();
+            thread::sleep(Duration::from_millis(60));
+            let mut u = usage(12.0);
+            u.windows.insert("weekly".into(), ClaudeWindow { used: 34.5, resets_at: None });
+            u.sampled_at = started as f64;
+            Ok(u)
+        })
+        .unwrap();
+        let v = read_json(&f);
+        assert_eq!(v["providers"]["claude"]["windows"]["5h"]["used"], json!(66));
+        assert_eq!(v["providers"]["claude"]["windows"]["weekly"]["used"], json!(34.5));
+    }
+
+    #[test]
+    fn claude_text_parsing() {
+        let w = parse_claude_usage_text("\u{1b}[1mCurrent session:\u{1b}[0m 12% used\nCurrent week (all models): 34.5 % used\nCurrent week (Opus): 90% used");
+        assert_eq!(w.len(), 2);
+        assert_eq!((w["5h"].used, w["weekly"].used), (12.0, 34.5));
+        assert!(parse_claude_usage_text("Current session: n/a").is_empty());
+        for s in ["Error: 429 Too Many", "rate_limit_error", "Rate limited", "rate-limit", "RateLimit"] {
+            assert!(mentions_rate_limit(s), "{s}");
+        }
+        for s in ["duration 14290", "x429y", "a generous limit", "rate of limit"] {
+            assert!(!mentions_rate_limit(s), "{s}");
+        }
+        let long = short_error(&format!("line1\nline2 {}", "x".repeat(2000)));
+        assert!(long.starts_with("line1 line2 x") && long.chars().count() == MAX_ERROR_LEN);
+    }
+
+    /// The signature decides whether another app's block applies to our CLI, so it must be the
+    /// value lib/providers.js computes. Runs the same expression in Node when it is installed.
+    #[cfg(unix)]
+    #[test]
+    fn bin_signature_matches_js() {
+        assert!(include_str!("../../../lib/providers.js").contains("`${real}|${st.mtimeMs}|${st.size}`).digest('hex').slice(0, 16)"));
+        let Some(node) = resolve_bin("node") else { return };
+        let _serial = script_exec_guard();
+        let d = TempDir::new("claude-sig");
+        let target = d.path().join("claude-1");
+        fs::write(&target, "binary").unwrap();
+        let link = d.path().join("claude");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        for nanos in [0u32, 123_456_789, 987_000_000] {
+            fs::File::options().write(true).open(&target).unwrap().set_modified(UNIX_EPOCH + Duration::new(1_700_000_000, nanos)).unwrap();
+            let js = "const fs=require('fs');const real=fs.realpathSync(process.argv[1]);const st=fs.statSync(real);\
+                process.stdout.write(require('crypto').createHash('sha256').update(`${real}|${st.mtimeMs}|${st.size}`).digest('hex').slice(0,16))";
+            let out = Command::new(&node).args(["-e", js]).arg(&link).output().unwrap();
+            assert_eq!(bin_signature(&link).unwrap(), String::from_utf8(out.stdout).unwrap(), "nanos {nanos}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fetch_claude_runs_the_cli_and_classifies_results() {
+        let _serial = script_exec_guard();
+        let d = TempDir::new("claude-cli");
+        let config = d.path().join(".claude.json");
+        let work = claude_work_dir(d.path());
+        assert_eq!(work, d.path().join("claude-cli"));
+        let result = |over: Value| {
+            let mut v = json!({ "type": "result", "is_error": false, "num_turns": 0, "total_cost_usd": 0,
+                "result": "Current session: 12% used\nCurrent week (all models): 34.5% used" });
+            for (k, x) in over.as_object().unwrap() {
+                v[k.as_str()] = x.clone();
+            }
+            v.to_string()
+        };
+        let run = |stdout: &str, stderr: &str, code: i32| {
+            fs::write(d.path().join("out"), stdout).unwrap();
+            fs::write(d.path().join("err"), stderr).unwrap();
+            let p = d.path().display();
+            let body = format!(
+                "[ \"$1\" = --version ] && {{ echo '2.1.354 (Claude Code)'; exit 0; }}\nprintf '%s\\n' \"$@\" > '{p}/args'\necho \"$AI_USAGE_BAR_NO_HOOK $(pwd -P)\" > '{p}/env'\ncat '{p}/err' >&2\ncat '{p}/out'\nexit {code}"
+            );
+            let bin = script(d.path(), "claude", &body);
+            fetch_claude_with(&bin, Duration::from_secs(10), &config, &work, None, None, false)
+        };
+        let code = |stdout: &str, stderr: &str, exit: i32| run(stdout, stderr, exit).unwrap_err().code;
+
+        // no .claude.json → percentages from the text
+        let u = run(&result(json!({})), "", 0).unwrap();
+        assert!(u.approximate);
+        assert_eq!((u.windows["5h"].used, u.windows["weekly"].used), (12.0, 34.5));
+        assert_eq!(fs::read_to_string(d.path().join("args")).unwrap(), "-p\n/usage\n--output-format\njson\n--no-session-persistence\n");
+        let env_line = fs::read_to_string(d.path().join("env")).unwrap();
+        assert_eq!(env_line.trim(), format!("1 {}", fs::canonicalize(&work).unwrap().display()));
+        // an outdated .claude.json is ignored, a just-updated one is preferred
+        fs::write(&config, claude_config(now_ms() - HOUR).to_string()).unwrap();
+        assert_eq!(run(&result(json!({})), "", 0).unwrap().windows["5h"].used, 12.0);
+        fs::write(&config, claude_config(now_ms()).to_string()).unwrap();
+        let u = run(&result(json!({})), "", 0).unwrap();
+        assert!(!u.approximate);
+        assert_eq!((u.windows["5h"].used, u.windows["weekly"].used), (21.0, 43.4));
+        fs::remove_file(&config).unwrap();
+        // noise around the JSON, a missing cost and an unrelated "429" are all fine
+        let noisy = format!("warning\n{}\n", result(json!({ "duration_ms": 429, "total_cost_usd": null })));
+        assert_eq!(run(&noisy, "", 0).unwrap().windows["5h"].used, 12.0);
+        let tip = result(json!({ "result": "Current session: 12% used\nTip: rate limit details (429)" }));
+        assert_eq!(run(&tip, "", 0).unwrap().windows["5h"].used, 12.0);
+
+        // spent tokens (or not proven free) → never treated as anything else
+        assert_eq!(code(&result(json!({ "num_turns": 1 })), "", 0), codes::UNSUPPORTED_CLI);
+        assert_eq!(code(&result(json!({ "total_cost_usd": 0.01 })), "", 0), codes::UNSUPPORTED_CLI);
+        assert_eq!(code(&result(json!({ "num_turns": 1, "is_error": true, "result": "429" })), "", 1), codes::UNSUPPORTED_CLI);
+        assert_eq!(code(&result(json!({ "num_turns": null })), "", 0), codes::UNSUPPORTED_CLI);
+
+        assert_eq!(code(&result(json!({ "is_error": true, "result": "API Error: 429 rate_limit_error" })), "", 1), codes::RATE_LIMITED);
+        assert_eq!(code(&result(json!({ "result": "Failed to load usage data: rate limited" })), "", 0), codes::RATE_LIMITED);
+        assert_eq!(code("", "Error: 429 Too Many Requests\n", 1), codes::RATE_LIMITED);
+        assert_eq!(code(&result(json!({ "is_error": true, "result": "Please run /login" })), "", 1), codes::CLI_ERROR);
+        assert_eq!(code("", "unknown option --no-session-persistence\n", 1), codes::CLI_ERROR);
+        assert_eq!(code("hello", "", 0), codes::PARSE_ERROR);
+        assert_eq!(code(&result(json!({ "result": "Unknown command" })), "", 0), codes::NO_DATA);
+        let missing = fetch_claude_with(&d.path().join("missing"), Duration::from_secs(1), &config, &work, None, None, false);
+        assert_eq!(missing.unwrap_err().code, codes::NOT_INSTALLED);
+
+        // a failed reply beats a fresh local cache; a good one is merged per window
+        fs::write(&config, claude_config(now_ms()).to_string()).unwrap();
+        assert_eq!(code(&result(json!({ "result": "Failed to load usage data" })), "", 0), codes::CLI_ERROR);
+        let mut weekly_only = claude_config(now_ms());
+        weekly_only["cachedUsageUtilization"]["utilization"]["five_hour"] = Value::Null;
+        fs::write(&config, weekly_only.to_string()).unwrap();
+        let u = run(&result(json!({})), "", 0).unwrap();
+        assert_eq!((u.windows["5h"].used, u.windows["weekly"].used), (12.0, 43.4));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_old_version_is_never_asked_for_usage_and_isolation_reaches_the_child() {
+        let _serial = script_exec_guard();
+        let d = TempDir::new("claude-version");
+        let p = d.path().display().to_string();
+        let fake = |version: &str| {
+            let body = format!(
+                "[ \"$1\" = --version ] && {{ echo '{version}'; exit 0; }}\necho \"$HOME|$CLAUDE_CONFIG_DIR\" >> '{p}/usage-runs'\necho '{{\"num_turns\":0,\"result\":\"Current session: 1% used\"}}'"
+            );
+            script(d.path(), "claude", &body)
+        };
+        let config = d.path().join(".claude.json");
+        let work = claude_work_dir(d.path());
+        let fetch = |bin: &Path| fetch_claude_with(bin, Duration::from_secs(10), &config, &work, Some(d.path()), None, false);
+
+        let old = fake("2.1.145 (Claude Code)");
+        assert_eq!(fetch(&old).unwrap_err().code, codes::UNSUPPORTED_CLI);
+        refresh_claude_in(d.path(), claude_opts(false), true, None, Some(&old), |_, _| unreachable!()).unwrap();
+        assert_eq!(read_json(&cache_file_in(d.path(), "claude"))["errorCode"], json!("unsupported_cli"));
+        assert!(load_all_in(d.path(), now_ms() as f64, None).sources["claude"].blocked);
+        assert!(!d.path().join("usage-runs").exists());
+
+        assert!(fetch(&fake("2.1.296 (Claude Code)")).is_ok());
+        let seen = fs::read_to_string(d.path().join("usage-runs")).unwrap();
+        assert_eq!(seen.trim(), format!("{p}|{}", d.path().join(".claude").display()));
+
+        assert_eq!(parse_claude_version("warning 1.0\n2.1.354 (Claude Code)\n"), Some([2, 1, 354]));
+        assert_eq!(parse_claude_version("v2.1.296-beta"), Some([2, 1, 296]));
+        assert_eq!(parse_claude_version("unknown"), None);
+        let listed = ["abc@2.1.354".to_string()];
+        assert!(sig_listed(&listed, "abc") && sig_listed(&listed, "abc@2.1.354") && !sig_listed(&listed, "abc@2.1.355"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_probes_the_version_only_when_needed() {
+        let _serial = script_exec_guard();
+        let d = TempDir::new("claude-probes");
+        let p = d.path().display().to_string();
+        let f = cache_file_in(d.path(), "claude");
+        let fake = |name: &str, version: &str| {
+            let body = format!(
+                "[ \"$1\" = --version ] && {{ echo v >> '{p}/probes'; echo '{version}'; exit 0; }}\necho '{{\"num_turns\":0,\"result\":\"Current session: 1% used\"}}'"
+            );
+            script(d.path(), name, &body)
+        };
+        let probes = || fs::read_to_string(d.path().join("probes")).map_or(0, |s| s.lines().count());
+        let work = claude_work_dir(d.path());
+        let config = d.path().join(".claude.json");
+        let run = |bin: &Path| {
+            refresh_claude_in(d.path(), claude_opts(false), true, None, Some(bin), |b, v| {
+                fetch_claude_with(b, Duration::from_secs(10), &config, &work, Some(d.path()), Some(v), false)
+            })
+            .unwrap()
+        };
+
+        let good = fake("claude-good", "2.1.354 (Claude Code)");
+        assert!(run(&good));
+        assert_eq!(probes(), 1, "one --version per query");
+        fs::write(&f, json!({ "checkedAt": 1, "backoffUntil": now_ms() + HOUR, "backoffCode": "rate_limited" }).to_string()).unwrap();
+        assert!(!run(&good));
+        assert_eq!(probes(), 1, "nothing runs while resting");
+
+        let old = fake("claude-old", "2.1.145 (Claude Code)");
+        fs::write(&f, "{}").unwrap();
+        assert!(run(&old));
+        assert_eq!(probes(), 2);
+        expire_interval(&f);
+        let mut v = read_json(&f);
+        v["notInstalled"] = json!(true);
+        v["cliSig"] = Value::Null;
+        fs::write(&f, v.to_string()).unwrap();
+        assert!(run(&old), "back from not installed");
+        assert_eq!(read_json(&f)["notInstalled"], json!(false));
+        assert!(!run(&old) && !run(&old));
+        assert_eq!(probes(), 3, "a blocked build is asked once per interval");
+        fake("claude-old", "2.1.354 (Claude Code)");
+        run(&old);
+        assert!(probes() > 3, "a changed file is noticed at once");
+        assert_eq!(read_json(&f)["errorCode"], Value::Null);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_claude_config_and_same_file_entries() {
+        let _serial = script_exec_guard();
+        let d = TempDir::new("claude-explicit");
+        let isolated = d.path().join(".claude");
+        fs::create_dir_all(&isolated).unwrap();
+        let inner = isolated.join(".claude.json");
+        let body = format!(
+            "[ \"$1\" = --version ] && {{ echo '2.1.354 (Claude Code)'; exit 0; }}\nprintf '%s' '{}' > '{}'\necho '{{\"num_turns\":0,\"result\":\"Current session: 12% used\"}}'",
+            claude_config(now_ms() + 2000),
+            inner.display()
+        );
+        let bin = script(d.path(), "claude", &body);
+        let work = claude_work_dir(d.path());
+        let fetch = |explicit| {
+            let config = d.path().join("explicit.json");
+            fetch_claude_with(&bin, Duration::from_secs(10), &config, &work, Some(d.path()), Some(None), explicit).unwrap()
+        };
+        assert_eq!(fetch(false).windows["5h"].used, 21.0);
+        assert_eq!(fetch(true).windows["5h"].used, 12.0);
+
+        let base = bin_signature(&bin).unwrap();
+        let sigs = json!([format!("{base}@2.1.145"), "other@2.1.145"]);
+        fs::write(claude_gate_file(d.path()), json!({ "unsupportedCli": true, "unsupportedCliSigs": sigs }).to_string()).unwrap();
+        refresh_claude_in(d.path(), claude_opts(true), true, None, Some(&bin), |_, _| Ok(usage(1.0))).unwrap();
+        assert_eq!(read_json(&cache_file_in(d.path(), "claude"))["unsupportedCliSigs"], json!(["other@2.1.145"]));
     }
 
     /// Tests that write a script and then exec it run one at a time: on Linux a concurrent

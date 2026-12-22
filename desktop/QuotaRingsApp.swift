@@ -17,16 +17,18 @@ enum LK {
     // time
     case justNow, ago, unitD, unitH, unitM
     // provider cards
-    case noData, waitingClaude, noCache, left, used, staleNote, fallbackHelp
+    case noData, waitingClaude, waitingClaudePoll, claudeNoCli, noCache, left, used, staleNote, fallbackHelp
     case win5h, winDaily, winWeekly
     // errors (cache errorCode)
     case errNotInstalled, errInvalidPath, errTimeout, errCli, errParse, errNoData, errWrite, errUnknown
+    case errRateLimited, errUnsupportedCli
     // refresh / node
     case nodeMissingTitle, nodeMissingBody, nodeMissingHelp, retry
-    case helperMissing, refreshTimedOut, refreshLaunchFailed
+    case helperMissing, refreshTimedOut, refreshLaunchFailed, refreshHelperFailed
     // claude hook
     case hookChecking, hookConnected, hookNotConfigured, hookOutdated, hookMissing, hookOther
     case hookInvalidJson, hookInvalidShape, hookNeedsNode, hookUnknown
+    case hookOptional, hookPollNote
     case hookConnect, hookUpdate, hookReplace, hookWorking
     case hookConfirmTitle, hookConfirmBody, hookConfirmReplace, cancel
     case hookInstalled, hookInstalledBackup, hookFailed
@@ -37,6 +39,7 @@ enum LK {
     case language, langAuto
     case ringSlots, ringOuter, ringMiddle, ringInner, slotOff
     case alertsPolling, warnDanger, warnHelp, dangerHelp, refreshInterval, resetAll
+    case claudePollToggle, claudePollHelp
     // menu bar
     case menuTitle, remaining, usedWord, hideWidget, showWidget, customizeMenu
     case switchToBar, switchToOrb, switchToUsed, switchToRemaining, resetPosition, quitApp
@@ -75,6 +78,8 @@ struct L10n {
         case "parse_error": return self(.errParse)
         case "no_data": return self(.errNoData)
         case "write_error": return self(.errWrite)
+        case "rate_limited": return self(.errRateLimited)
+        case "unsupported_cli": return self(.errUnsupportedCli)
         default: return self(.errUnknown)
         }
     }
@@ -109,6 +114,8 @@ struct L10n {
         case .unitM: return ("m", "분")
         case .noData: return ("no data", "데이터 없음")
         case .waitingClaude: return ("Run `claude` in a terminal once to collect usage (Claude GUI extension does not trigger statusLine hooks).", "터미널에서 `claude` CLI를 한 번 실행해 응답을 받으면 수집됩니다 (GUI 확장에서는 훅이 호출되지 않습니다).")
+        case .waitingClaudePoll: return ("Usage is read automatically through the claude CLI and will appear shortly.", "사용량은 claude CLI로 자동 조회하며 곧 표시됩니다.")
+        case .claudeNoCli: return ("The claude CLI was not found, so usage cannot be read automatically. Install Claude Code to start.", "claude CLI를 찾을 수 없어 자동 조회할 수 없습니다. Claude Code를 설치하면 시작됩니다.")
         case .noCache: return ("No cached data yet", "아직 캐시된 데이터 없음")
         case .left: return ("Left", "남음")
         case .used: return ("Used", "사용")
@@ -125,6 +132,8 @@ struct L10n {
         case .errNoData: return ("CLI returned no usage data", "CLI 가 사용량을 돌려주지 않음")
         case .errWrite: return ("Could not save usage cache", "사용량 캐시 저장 실패")
         case .errUnknown: return ("Error", "오류")
+        case .errRateLimited: return ("Too many requests; automatic checks pause for a while", "요청이 너무 많아 자동 조회를 잠시 쉽니다")
+        case .errUnsupportedCli: return ("This claude CLI version cannot report usage without spending tokens; update Claude Code", "이 claude CLI 버전은 토큰을 쓰지 않고 사용량을 조회할 수 없습니다. Claude Code를 업데이트하세요")
         case .nodeMissingTitle: return ("Node.js not found", "Node.js를 찾을 수 없음")
         case .nodeMissingBody: return ("QuotaRings needs Node.js to refresh usage. Install it (e.g. `brew install node` or nodejs.org), then press Retry.", "사용량을 새로고침하려면 Node.js가 필요합니다. 설치한 뒤(예: `brew install node` 또는 nodejs.org) 다시 찾기를 누르세요.")
         case .nodeMissingHelp: return ("Node.js not found — usage cannot refresh", "Node.js 없음 — 사용량을 새로고침할 수 없음")
@@ -132,25 +141,29 @@ struct L10n {
         case .helperMissing: return ("Bundled helper scripts are missing — reinstall QuotaRings.", "내장 헬퍼 스크립트가 없습니다 — QuotaRings를 다시 설치하세요.")
         case .refreshTimedOut: return ("Refresh timed out and was stopped.", "새로고침이 시간 안에 끝나지 않아 중단했습니다.")
         case .refreshLaunchFailed: return ("Could not start Node.js: {0}", "Node.js를 실행하지 못함: {0}")
+        case .refreshHelperFailed: return ("The refresh helper failed (exit code {0}).", "새로고침 헬퍼가 실패했습니다(종료 코드 {0}).")
         case .hookChecking: return ("Checking Claude Code hook…", "Claude Code 훅 확인 중…")
         case .hookConnected: return ("Claude Code hook connected", "Claude Code 훅 연결됨")
         case .hookNotConfigured: return ("Claude Code statusLine hook is not connected yet.", "Claude Code 상태줄 훅이 아직 연결되지 않았습니다.")
         case .hookOutdated: return ("The Claude Code hook is outdated. Update it to keep usage in sync.", "Claude Code 훅이 예전 버전입니다. 업데이트하면 사용량이 계속 동기화됩니다.")
         case .hookMissing: return ("The Claude Code hook script is missing on disk.", "Claude Code 훅 스크립트 파일이 없습니다.")
-        case .hookOther: return ("Another custom statusLine is configured in ~/.claude/settings.json.", "~/.claude/settings.json 에 다른 statusLine 이 설정되어 있습니다.")
-        case .hookInvalidJson: return ("~/.claude/settings.json could not be parsed. Fix it, then retry.", "~/.claude/settings.json 을 읽지 못했습니다. 고친 뒤 다시 시도하세요.")
-        case .hookInvalidShape: return ("~/.claude/settings.json is not a JSON object. Fix it, then retry.", "~/.claude/settings.json 이 JSON 객체가 아닙니다. 고친 뒤 다시 시도하세요.")
+        case .hookOther: return ("Another custom statusLine is configured in {0}.", "{0} 에 다른 statusLine 이 설정되어 있습니다.")
+        case .hookInvalidJson: return ("{0} could not be parsed. Fix it, then retry.", "{0} 을 읽지 못했습니다. 고친 뒤 다시 시도하세요.")
+        case .hookInvalidShape: return ("{0} is not a JSON object. Fix it, then retry.", "{0} 이 JSON 객체가 아닙니다. 고친 뒤 다시 시도하세요.")
         case .hookNeedsNode: return ("The Claude Code hook runs on Node.js. Install Node.js (`brew install node` or nodejs.org), press Retry, then Connect.", "Claude Code 훅은 Node.js로 실행됩니다. Node.js를 설치하고(`brew install node` 또는 nodejs.org) 다시 찾기를 누른 뒤 연결하세요.")
         case .hookUnknown: return ("Could not read the Claude Code hook status.", "Claude Code 훅 상태를 읽지 못했습니다.")
+        case .hookOptional: return ("Optional: connect the Claude Code statusLine hook for instant updates after each response.", "선택 사항: Claude Code 상태줄 훅을 연결하면 응답할 때마다 바로 갱신됩니다.")
+        case .hookPollNote: return ("Usage is still read automatically through the claude CLI.", "사용량은 claude CLI로 계속 자동 조회합니다.")
         case .hookConnect: return ("Connect Claude Code", "Claude Code 연결")
         case .hookUpdate: return ("Update Hook", "훅 업데이트")
         case .hookReplace: return ("Replace…", "교체…")
         case .hookWorking: return ("Working…", "처리 중…")
         case .hookConfirmTitle: return ("Replace the existing Claude Code statusLine?", "기존 Claude Code statusLine을 교체할까요?")
-        case .hookConfirmBody: return ("Current command:\n{0}\n\nA backup of settings.json will be saved to ~/.claude/settings.json.ai-usage-bar.bak.", "현재 명령:\n{0}\n\nsettings.json 백업은 ~/.claude/settings.json.ai-usage-bar.bak 에 저장됩니다.")
+        // {0} 은 settings.json 경로. 명령({1})에 "{0}" 이 들어 있어도 바뀌지 않게 뒤에 치환한다.
+        case .hookConfirmBody: return ("Current command:\n{1}\n\nA backup of settings.json will be saved to {0}.ai-usage-bar.bak.", "현재 명령:\n{1}\n\nsettings.json 백업은 {0}.ai-usage-bar.bak 에 저장됩니다.")
         case .hookConfirmReplace: return ("Replace", "교체")
         case .cancel: return ("Cancel", "취소")
-        case .hookInstalled: return ("Connected. Run `claude` in a terminal once to collect usage (GUI extension does not trigger statusLine hooks).", "연결했습니다. 터미널에서 `claude` CLI를 한 번 실행해 응답을 받으면 수집됩니다 (GUI 확장은 훅 미호출).")
+        case .hookInstalled: return ("Connected. Usage now also updates right after each response from `claude` in a terminal (the GUI extension does not trigger statusLine hooks).", "연결했습니다. 이제 터미널의 `claude` CLI가 응답할 때마다 사용량이 바로 갱신됩니다 (GUI 확장은 훅 미호출).")
         case .hookInstalledBackup: return ("Connected (previous settings backed up to {0}).", "연결했습니다(이전 설정은 {0} 에 백업).")
         case .hookFailed: return ("Could not connect the Claude Code hook: {0}", "Claude Code 훅을 연결하지 못함: {0}")
         case .reasonHasOther: return ("another statusLine is configured", "다른 statusLine 이 설정되어 있음")
@@ -183,6 +196,8 @@ struct L10n {
         case .warnHelp: return ("Warn threshold (always below Danger)", "경고 기준 (항상 위험보다 낮음)")
         case .dangerHelp: return ("Danger threshold (always above Warn)", "위험 기준 (항상 경고보다 높음)")
         case .refreshInterval: return ("Refresh Interval", "새로고침 간격")
+        case .claudePollToggle: return ("Claude CLI Auto-Poll (5m)", "Claude CLI 자동 조회(5분)")
+        case .claudePollHelp: return ("Runs `claude -p /usage` every 5 minutes. No model tokens are spent.", "5분마다 `claude -p /usage` 를 실행합니다. 모델 토큰은 쓰지 않습니다.")
         case .resetAll: return ("Reset All to Defaults", "모두 기본값으로")
         case .menuTitle: return ("QuotaRings ({0})", "QuotaRings ({0})")
         case .remaining: return ("Remaining", "남음")
@@ -264,9 +279,19 @@ struct CacheFile: Decodable {
     let error: String?
     let errorCode: String?
     let notInstalled: Bool?
+    // Claude 자동 조회 차단(claude.json, 없으면 claude-gate.json)
+    let backoffUntil: Double?
+    let unsupportedCli: Bool?
+    let unsupportedCliSig: String?
+    let unsupportedCliSigs: [String]?
+    let cliSig: String?
+    /// `"cliSig": null` — 마지막 확인 때 실행할 CLI 가 없었다(필드가 없는 것과 다르다).
+    let cliSigNull: Bool
     let providers: [String: CacheProvider]?
 
-    private enum CodingKeys: String, CodingKey { case checkedAt, fetchedAt, error, errorCode, notInstalled, providers }
+    private enum CodingKeys: String, CodingKey {
+        case checkedAt, fetchedAt, error, errorCode, notInstalled, backoffUntil, unsupportedCli, unsupportedCliSig, unsupportedCliSigs, cliSig, providers
+    }
 
     init(from decoder: Decoder) throws {
         // 최상위가 객체가 아니면 실패(= 파일을 읽을 수 없음)로 둔다.
@@ -276,7 +301,36 @@ struct CacheFile: Decodable {
         error = c.lenient(String.self, .error)
         errorCode = c.lenient(String.self, .errorCode)
         notInstalled = c.lenient(Bool.self, .notInstalled)
+        backoffUntil = c.lenient(Double.self, .backoffUntil)
+        unsupportedCli = c.lenient(Bool.self, .unsupportedCli)
+        unsupportedCliSig = c.lenient(String.self, .unsupportedCliSig)
+        unsupportedCliSigs = c.lenient([String].self, .unsupportedCliSigs)
+        cliSig = c.lenient(String.self, .cliSig)
+        cliSigNull = c.contains(.cliSig) && (try? c.decodeNil(forKey: .cliSig)) == true
         providers = c.lenientMap(CacheProvider.self, .providers)
+    }
+}
+
+/// Claude CLI 자동 조회를 막는 상태. lib/providers.js 의 withClaudeGate · loadAll().blocked 와 같은 기준.
+struct ClaudeGate {
+    /// 토큰을 쓰는 구버전 CLI 라서 막혔는지. CLI 가 바뀌었는지는 헬퍼가 실행 파일 식별값으로 판단한다.
+    let blocked: Bool
+    let unsupportedCli: Bool
+    let backoffUntil: Double
+
+    init(cache: CacheFile?, gate: CacheFile?, nowMs: Double) {
+        let until = cache?.backoffUntil ?? gate?.backoffUntil ?? 0
+        let sigs = [cache, gate]
+            .flatMap { [$0?.unsupportedCliSig].compactMap { $0 } + ($0?.unsupportedCliSigs ?? []) }
+            .filter { !$0.isEmpty }
+        let cliSig = cache?.cliSig ?? ""
+        // 시계가 뒤로 돌아가 너무 먼 미래가 된 값은 무시한다(최대 6시간 + 여유 5분).
+        backoffUntil = until - nowMs <= (6 * 60 + 5) * 60_000 ? until : 0
+        unsupportedCli = (cache?.unsupportedCli ?? gate?.unsupportedCli) == true
+        let noCli = cache?.notInstalled == true || cache?.cliSigNull == true
+        // 버전('@x.y.z') 없이 기록된 cliSig 는 같은 파일의 차단 기록과 일치한다(sigListed).
+        let listed = sigs.contains { $0 == cliSig || (!cliSig.contains("@") && $0.hasPrefix(cliSig + "@")) }
+        blocked = unsupportedCli && !noCli && (sigs.isEmpty ? until > nowMs : cliSig.isEmpty || listed)
     }
 }
 
@@ -304,6 +358,8 @@ struct ProviderMetric: Identifiable {
     let error: String?
     let errorCode: String?
     let notInstalled: Bool
+    /// Claude 전용: 구버전 CLI 라서 자동 조회가 막혀 있음.
+    let blocked: Bool
 }
 
 // MARK: - Customization Models
@@ -362,16 +418,63 @@ enum OrbSize: String, CaseIterable {
         }
     }
 
-    func windowSize(for style: CompactStyle, activeCount: Int) -> NSSize {
+    // 미니 바 치수. 창 폭 계산(barWidth)과 화면(compactMiniBar)이 같은 값을 쓴다.
+    var barHeight: CGFloat {
+        switch self {
+        case .small: return 36
+        case .medium: return 42
+        case .large: return 48
+        }
+    }
+
+    var barRing: CGFloat {
+        switch self {
+        case .small: return 13
+        case .medium: return 15
+        case .large: return 17
+        }
+    }
+
+    var barPctFont: CGFloat {
+        switch self {
+        case .small: return 10.5
+        case .medium: return 12
+        case .large: return 13
+        }
+    }
+
+    var barNameFont: CGFloat { barPctFont - 1 }
+
+    static let barItemGap: CGFloat = 10
+    static let barInnerGap: CGFloat = 4
+    static let barPadding: CGFloat = 12
+
+    /// 모든 슬롯이 "100%" 여도 잘리지 않는 미니 바 창 폭.
+    private func barWidth(_ slots: [RingSlotConfig]) -> CGFloat {
+        let nameFont = NSFont.systemFont(ofSize: barNameFont, weight: .medium)
+        let base = NSFont.systemFont(ofSize: barPctFont, weight: .bold)
+        let pctFont = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: barPctFont) } ?? base
+        func width(_ s: String, _ font: NSFont) -> CGFloat {
+            ceil((s as NSString).size(withAttributes: [.font: font]).width)
+        }
+        let pctWidth = width("100%", pctFont)
+        let content = slots.reduce(CGFloat(0)) { sum, slot in
+            sum + barRing + Self.barInnerGap + width(UsageFmt.shortProvider(slot.provider), nameFont) + Self.barInnerGap + pctWidth
+        }
+        let gaps = Self.barItemGap * CGFloat(max(0, slots.count - 1))
+        // 안쪽 여백 + 창 여백(8 × 2) + 글꼴 반올림 여유
+        let measured = content + gaps + Self.barPadding * 2 + 16 + 4
+        let perSlot: CGFloat = self == .small ? 76 : self == .medium ? 88 : 100
+        return max(CGFloat(max(1, slots.count)) * perSlot + 32, measured)
+    }
+
+    func windowSize(for style: CompactStyle, slots: [RingSlotConfig]) -> NSSize {
         switch style {
         case .orb:
             let d = orbDimension + 16
             return NSSize(width: d, height: d)
         case .pillBar:
-            let count = max(1, activeCount)
-            let perSlot: CGFloat = self == .small ? 76 : self == .medium ? 88 : 100
-            let h: CGFloat = self == .small ? 36 : self == .medium ? 42 : 48
-            return NSSize(width: CGFloat(count) * perSlot + 32, height: h + 16)
+            return NSSize(width: barWidth(slots), height: barHeight + 16)
         }
     }
 }
@@ -667,6 +770,8 @@ enum RefreshIssue: Equatable {
     case helperMissing
     case timedOut
     case launchFailed(String)
+    /// 헬퍼가 0 이 아닌 코드로 끝남.
+    case helperFailed(Int32)
 }
 
 // MARK: - Claude Code Hook (bundled lib/claude-setup.js)
@@ -675,7 +780,7 @@ enum ClaudeHook {
     static let statusJS = """
     const s = require(process.env.QR_SETUP_JS);
     const r = s.getClaudeHookStatus();
-    process.stdout.write(JSON.stringify({ status: r.status, command: r.command || null }));
+    process.stdout.write(JSON.stringify({ status: r.status, command: r.command || null, settingsFile: r.settingsFile }));
     """
 
     static let installJS = """
@@ -683,6 +788,7 @@ enum ClaudeHook {
     const r = s.installClaudeHook(process.env.QR_HELPER_ROOT, {
       nodeBin: process.env.QR_NODE_BIN,
       overwrite: process.env.QR_OVERWRITE === '1',
+      expectedCommand: process.env.QR_OVERWRITE === '1' ? process.env.QR_EXPECTED_COMMAND : undefined,
     });
     process.stdout.write(JSON.stringify(r));
     """
@@ -746,6 +852,18 @@ final class UsageStore: ObservableObject {
     }() {
         didSet { UserDefaults.standard.set(refreshSeconds, forKey: "qr.refreshSeconds"); restartRefreshTimer() }
     }
+    /// Claude 사용량을 공식 claude CLI 로 5분마다 조회할지. 끄면 statusLine 훅으로만 갱신된다.
+    @Published var claudeCliPoll: Bool = UserDefaults.standard.object(forKey: "qr.claudeCliPoll") as? Bool ?? true {
+        didSet {
+            guard oldValue != claudeCliPoll else { return }
+            UserDefaults.standard.set(claudeCliPoll, forKey: "qr.claudeCliPoll")
+            restartRefreshTimer()
+            if claudeCliPoll {
+                lastClaudeAttempt = .distantPast
+                refreshNow(force: false)
+            }
+        }
+    }
     @Published var alwaysOnTop: Bool = UserDefaults.standard.object(forKey: "qr.alwaysOnTop") as? Bool ?? true {
         didSet { UserDefaults.standard.set(alwaysOnTop, forKey: "qr.alwaysOnTop"); onAlwaysOnTopChanged?(alwaysOnTop) }
     }
@@ -770,6 +888,8 @@ final class UsageStore: ObservableObject {
     // Claude Code 훅 상태 (lib/claude-setup.js getClaudeHookStatus().status, 또는 "no_node" / "helper_missing" / "error")
     @Published var hookStatus: String?
     @Published var hookCommand: String?
+    /// 헬퍼가 알려 준 settings.json 경로(CLAUDE_CONFIG_DIR 반영).
+    @Published var hookSettingsFile = "~/.claude/settings.json"
     @Published var hookBusy = false
     @Published var hookMessage: String?
     @Published var hookMessageIsError = false
@@ -781,8 +901,20 @@ final class UsageStore: ObservableObject {
     var onAlwaysOnTopChanged: ((Bool) -> Void)?
     var onStateChanged: (() -> Void)?
 
-    private let cacheDir: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".cache/ai-usage-bar", isDirectory: true)
+    /// lib/providers.js 의 cacheDir() 와 같은 규칙(빈 값은 없는 것으로 본다).
+    private let cacheDir: URL = {
+        let env = ProcessInfo.processInfo.environment
+        if let dir = env["AI_USAGE_CACHE_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: dir, isDirectory: true)
+        }
+        let home = env["AI_USAGE_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent(".cache/ai-usage-bar", isDirectory: true)
+    }()
+    /// lib/providers.js 의 CLAUDE_REFRESH_MS. 429 를 피하려고 새로고침 간격 설정과 따로 둔다.
+    private static let claudeRefreshMs: Double = 5 * 60_000
+    /// 마지막으로 Claude 조회 헬퍼를 부른 시각. 헬퍼가 조회를 건너뛰어 checkedAt 이 그대로여도 매번 다시 부르지 않게 한다.
+    private var lastClaudeAttempt: Date = .distantPast
     private var dirFD: Int32 = -1
     private var watcher: DispatchSourceFileSystemObject?
     private var tickTimer: Timer?
@@ -863,7 +995,20 @@ final class UsageStore: ObservableObject {
         warnAt = 70
         dangerAt = 90
         refreshSeconds = 60
+        claudeCliPoll = true
         alwaysOnTop = true
+    }
+
+    private func readCache(_ name: String) -> CacheFile? {
+        guard let data = try? Data(contentsOf: cacheDir.appendingPathComponent("\(name).json")) else { return nil }
+        return try? JSONDecoder().decode(CacheFile.self, from: data)
+    }
+
+    /// 설정이 켜져 있을 뿐 아니라 실제로 Claude CLI 조회가 돌고 있는 상태인지(안내 문구용).
+    var claudePollActive: Bool {
+        guard claudeCliPoll, !nodeMissing else { return false }
+        guard let c = providers.first(where: { $0.id == "claude" }) else { return true }
+        return !c.notInstalled && !c.blocked
     }
 
     func reloadFromCache() {
@@ -873,15 +1018,8 @@ final class UsageStore: ObservableObject {
 
         let sourceNames = ["claude", "codex", "agy"]
         var parsedFiles: [String: CacheFile] = [:]
-        let decoder = JSONDecoder()
-
-        for src in sourceNames {
-            let fileURL = cacheDir.appendingPathComponent("\(src).json")
-            if let data = try? Data(contentsOf: fileURL),
-               let parsed = try? decoder.decode(CacheFile.self, from: data) {
-                parsedFiles[src] = parsed
-            }
-        }
+        for src in sourceNames { parsedFiles[src] = readCache(src) }
+        let claudeGate = ClaudeGate(cache: parsedFiles["claude"], gate: readCache("claude-gate"), nowMs: nowMs)
 
         let specs: [(id: String, name: String, short: String, src: String, color: Color)] = [
             ("claude", "Claude", "Claude", "claude", Color(hex: "#f59e0b")),
@@ -915,7 +1053,8 @@ final class UsageStore: ObservableObject {
                 fetchedAt: file?.fetchedAt.flatMap { $0 > 0 ? $0 : nil },
                 error: file?.error.flatMap { $0.isEmpty ? nil : $0 },
                 errorCode: file?.errorCode.flatMap { $0.isEmpty ? nil : $0 },
-                notInstalled: file?.notInstalled ?? false
+                notInstalled: file?.notInstalled ?? false,
+                blocked: s.id == "claude" && claudeGate.blocked
             ))
         }
 
@@ -1000,6 +1139,33 @@ final class UsageStore: ObservableObject {
 
     // MARK: Refresh
 
+    /// 자동 새로고침에서 지금 조회할 도구별 헬퍼 인자. 주기가 지난 도구만 고른다.
+    private func staleJobs() -> [[String]] {
+        let nowMs = Date().timeIntervalSince1970 * 1000.0
+        func isDue(_ file: CacheFile?, _ gapMs: Double) -> Bool {
+            guard let checked = file?.checkedAt, checked <= nowMs else { return true }
+            return nowMs - checked >= gapMs
+        }
+        var jobs: [[String]] = []
+        let gapMs = Double(max(15, refreshSeconds - 10)) * 1000.0
+        let due = ["codex", "agy"].filter { isDue(readCache($0), gapMs) }
+        // 간격은 여기서 이미 확인했으므로 --auto(헬퍼의 60초 고정 간격)를 붙이지 않는다.
+        if !due.isEmpty { jobs.append(["--source", due.joined(separator: ",")]) }
+
+        if claudeCliPoll, Date().timeIntervalSince(lastClaudeAttempt) * 1000.0 >= Self.claudeRefreshMs {
+            let file = readCache("claude")
+            let gate = ClaudeGate(cache: file, gate: readCache("claude-gate"), nowMs: nowMs)
+            // 구버전 CLI 차단은 CLI 가 업데이트됐는지 헬퍼가 확인해야 하므로 그대로 부른다(--auto 라 막힌 CLI 는 실행하지 않음).
+            let resting = !gate.blocked && gate.backoffUntil > nowMs
+            if isDue(file, Self.claudeRefreshMs) && !resting {
+                lastClaudeAttempt = Date()
+                jobs.append(["--source", "claude", "--auto"])
+            }
+        }
+        return jobs
+    }
+
+    /// force: 사용자가 누른 새로고침. 헬퍼를 인자 없이 불러 codex/agy 를 바로 조회하고, Claude 는 헬퍼가 5분 간격과 429 대기를 지킨다.
     func refreshNow(force: Bool) {
         guard !isRefreshing else { return }
         guard let scriptPath = Helper.path("bin/ai-usage.js") else {
@@ -1008,20 +1174,17 @@ final class UsageStore: ObservableObject {
             return
         }
 
+        var jobs: [[String]] = [[]]
         if !force {
-            let nowMs = Date().timeIntervalSince1970 * 1000.0
-            let minGapMs = Double(max(15, refreshSeconds - 10)) * 1000.0
-            let recent = ["codex", "agy"].allSatisfy { src in
-                let url = cacheDir.appendingPathComponent("\(src).json")
-                if let data = try? Data(contentsOf: url),
-                   let parsed = try? JSONDecoder().decode(CacheFile.self, from: data),
-                   let checked = parsed.checkedAt {
-                    return (nowMs - checked) < minGapMs
-                }
-                return false
+            jobs = staleJobs()
+            if jobs.isEmpty {
+                if refreshIssue == nil { return }
+                // 조회할 것은 없지만 지난 문제(Node 없음 등)가 풀렸는지 조회 없이 확인한다.
+                jobs = [["--cached"]]
             }
-            if recent && refreshIssue == nil { return }
         }
+        let pollEnv = claudeCliPoll ? "1" : "0"
+        let cachedOnly = jobs == [["--cached"]]
 
         isRefreshing = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -1032,7 +1195,15 @@ final class UsageStore: ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     self.isRefreshing = false
-                    self.refreshIssue = finalIssue
+                    // --cached 는 조회를 하지 않으므로 성공해도 직전 조회의 실패(helperFailed·timedOut)는 풀리지 않는다.
+                    var keep = false
+                    if cachedOnly, finalIssue == nil {
+                        switch self.refreshIssue {
+                        case .helperFailed?, .timedOut?: keep = true
+                        default: break
+                        }
+                    }
+                    if !keep { self.refreshIssue = finalIssue }
                     self.reloadFromCache()
                 }
             }
@@ -1040,11 +1211,20 @@ final class UsageStore: ObservableObject {
                 issue = .nodeMissing
                 return
             }
-            let r = ProcRunner.run(node, [scriptPath], env: NodeLocator.environment(nodePath: node), timeout: 45)
-            if let err = r.launchError {
-                issue = .launchFailed(err)
-            } else if r.timedOut {
-                issue = .timedOut
+            var env = NodeLocator.environment(nodePath: node)
+            env["AI_USAGE_CLAUDE_CLI_POLL"] = pollEnv
+            for args in jobs {
+                let r = ProcRunner.run(node, [scriptPath] + args, env: env, timeout: 45)
+                if let err = r.launchError {
+                    issue = .launchFailed(err)
+                    return
+                }
+                // 한 도구가 실패해도 다음 도구는 조회하고, 처음 문제를 알린다.
+                if r.timedOut {
+                    issue = issue ?? .timedOut
+                } else if r.status != 0 {
+                    issue = issue ?? .helperFailed(r.status)
+                }
             }
         }
     }
@@ -1068,11 +1248,13 @@ final class UsageStore: ObservableObject {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var status = "error"
             var command: String?
+            var settingsFile: String?
             defer {
-                let s = status, c = command
+                let s = status, c = command, f = settingsFile
                 Task { @MainActor in
                     guard let self else { return }
                     self.hookBusy = false
+                    if let f { self.hookSettingsFile = f }
                     self.hookStatus = s
                     self.hookCommand = c
                     if s == "no_node" { self.refreshIssue = .nodeMissing }
@@ -1086,6 +1268,7 @@ final class UsageStore: ObservableObject {
             if let json = r.json, let s = json["status"] as? String {
                 status = s
                 command = json["command"] as? String
+                settingsFile = json["settingsFile"] as? String
             }
         }
     }
@@ -1093,22 +1276,29 @@ final class UsageStore: ObservableObject {
     /// Claude 카드의 연결/업데이트 버튼. 다른 statusLine 이 있으면 확인 대화 상자를 띄운다.
     func connectClaudeHookTapped() {
         guard !hookBusy else { return }
-        if hookStatus == "other" {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = t(.hookConfirmTitle)
-            alert.informativeText = t(.hookConfirmBody, hookCommand ?? "?")
-            alert.addButton(withTitle: t(.hookConfirmReplace))
-            alert.addButton(withTitle: t(.cancel))
-            NSApp.activate(ignoringOtherApps: true)
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-            installHook(overwrite: true)
+        if hookStatus == "other", let command = hookCommand {
+            confirmReplaceHook(command)
         } else {
-            installHook(overwrite: false)
+            // 다른 statusLine 이 있으면 has_other 와 그 명령이 돌아오고, 그때 확인을 받는다.
+            installHook(approvedCommand: nil)
         }
     }
 
-    private func installHook(overwrite: Bool) {
+    /// 대화 상자에 보여 준 바로 그 명령만 승인한 것으로 넘긴다. 상자가 떠 있는 동안 hookCommand 가 바뀌어도 영향이 없다.
+    private func confirmReplaceHook(_ command: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = t(.hookConfirmTitle)
+        alert.informativeText = t(.hookConfirmBody, hookSettingsFile, command)
+        alert.addButton(withTitle: t(.hookConfirmReplace))
+        alert.addButton(withTitle: t(.cancel))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn, !hookBusy else { return }
+        installHook(approvedCommand: command)
+    }
+
+    /// approvedCommand: 사용자가 교체를 승인한 기존 명령. nil 이면 다른 statusLine 을 덮어쓰지 않는다.
+    private func installHook(approvedCommand: String?) {
         guard let root = Helper.root, let setupJS = Helper.path("lib/claude-setup.js") else {
             hookStatus = "helper_missing"
             return
@@ -1120,14 +1310,22 @@ final class UsageStore: ObservableObject {
             var message: String?
             var isError = true
             var nodeMissing = false
+            var otherCommand: String?
+            var settingsFile: String?
             defer {
-                let m = message, e = isError, nm = nodeMissing
+                let m = message, e = isError, nm = nodeMissing, other = otherCommand, f = settingsFile
                 Task { @MainActor in
                     guard let self else { return }
                     self.hookBusy = false
+                    if let f { self.hookSettingsFile = f }
                     self.hookMessage = m
                     self.hookMessageIsError = e
-                    if nm {
+                    if let other {
+                        // 승인받지 않은 명령이 들어 있다(승인 뒤 바뀐 경우 포함). 새 명령을 보여 주고 다시 묻는다.
+                        self.hookStatus = "other"
+                        self.hookCommand = other
+                        self.confirmReplaceHook(other)
+                    } else if nm {
                         self.hookStatus = "no_node"
                         self.refreshIssue = .nodeMissing
                     } else {
@@ -1143,7 +1341,8 @@ final class UsageStore: ObservableObject {
                 "QR_SETUP_JS": setupJS,
                 "QR_HELPER_ROOT": root.path,
                 "QR_NODE_BIN": node,
-                "QR_OVERWRITE": overwrite ? "1" : "0",
+                "QR_OVERWRITE": approvedCommand != nil ? "1" : "0",
+                "QR_EXPECTED_COMMAND": approvedCommand ?? "",
             ])
             guard let json = r.json else {
                 message = t(.hookFailed, r.timedOut ? t(.reasonTimeout) : t(.errUnknown))
@@ -1156,6 +1355,11 @@ final class UsageStore: ObservableObject {
                 } else {
                     message = t(.hookInstalled)
                 }
+                return
+            }
+            if json["reason"] as? String == "has_other", let cmd = json["existingCommand"] as? String, !cmd.isEmpty {
+                otherCommand = cmd
+                settingsFile = json["settingsFile"] as? String
                 return
             }
             let reason: String
@@ -1196,7 +1400,9 @@ final class UsageStore: ObservableObject {
 
     private func restartRefreshTimer() {
         bgRefreshTimer?.invalidate()
-        let interval = TimeInterval(max(15, refreshSeconds))
+        // Claude 의 5분 간격이 긴 새로고침 간격에 밀려 10분이 되지 않도록 1분마다는 확인한다.
+        // 주기가 되지 않은 도구는 staleJobs 가 걸러 낸다.
+        let interval = TimeInterval(max(15, claudeCliPoll ? min(60, refreshSeconds) : refreshSeconds))
         bgRefreshTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshNow(force: false) }
         }
@@ -1555,9 +1761,8 @@ struct FloatingWidgetView: View {
 
     private var compactMiniBar: some View {
         let active = store.activeSlots
-        let h: CGFloat = store.orbSize == .small ? 36 : store.orbSize == .medium ? 42 : 48
-        let fontSz: CGFloat = store.orbSize == .small ? 11 : store.orbSize == .medium ? 12 : 13
-        let ringSz: CGFloat = store.orbSize == .small ? 13 : store.orbSize == .medium ? 15 : 17
+        let size = store.orbSize
+        let h = size.barHeight
 
         return ZStack(alignment: .topTrailing) {
             ZStack {
@@ -1567,24 +1772,29 @@ struct FloatingWidgetView: View {
                 Capsule()
                     .strokeBorder(Color.white.opacity(store.isHovered ? 0.34 : 0.18), lineWidth: 1.1)
 
-                HStack(spacing: 10) {
+                HStack(spacing: OrbSize.barItemGap) {
                     ForEach(active) { slot in
                         let win = store.windowForSlot(slot)
                         let pct = store.displayPct(for: win)
                         let col = store.alertColor(for: win, fallback: Color(hex: slot.colorHex))
-                        HStack(spacing: 4) {
-                            MiniDonutRing(pct: pct ?? 0, color: col, size: ringSz)
+                        HStack(spacing: OrbSize.barInnerGap) {
+                            MiniDonutRing(pct: pct ?? 0, color: col, size: size.barRing)
                             Text(UsageFmt.shortProvider(slot.provider))
-                                .font(.system(size: fontSz - 1, weight: .medium))
+                                .font(.system(size: size.barNameFont, weight: .medium))
                                 .foregroundColor(.white.opacity(0.75))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                             Text(store.pctText(win))
-                                .font(.system(size: fontSz, weight: .bold, design: .rounded))
+                                .font(.system(size: size.barPctFont, weight: .bold, design: .rounded))
                                 .foregroundColor(pct != nil ? col : .white.opacity(0.4))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .layoutPriority(1)
                         }
                         .help(store.slotHelp(slot, win))
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, OrbSize.barPadding)
             }
             issueBadge.offset(x: 2, y: -2)
         }
@@ -1744,10 +1954,18 @@ struct FloatingWidgetView: View {
         case .helperMissing: return t(.helperMissing)
         case .timedOut: return t(.refreshTimedOut)
         case .launchFailed(let msg): return t(.refreshLaunchFailed, msg)
+        case .helperFailed(let code): return t(.refreshHelperFailed, String(code))
         }
     }
 
     // MARK: Details Tab
+
+    private func canRetry(_ issue: RefreshIssue) -> Bool {
+        switch issue {
+        case .nodeMissing, .timedOut, .helperFailed: return true
+        case .helperMissing, .launchFailed: return false
+        }
+    }
 
     @ViewBuilder
     private var issueBanner: some View {
@@ -1768,7 +1986,7 @@ struct FloatingWidgetView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                if issue == .nodeMissing || issue == .timedOut {
+                if canRetry(issue) {
                     Button(action: { store.retryNodeDiscovery() }) {
                         Text(t(.retry))
                             .font(.system(size: 10, weight: .semibold))
@@ -1801,7 +2019,7 @@ struct FloatingWidgetView: View {
                         heroSlotRow(slot)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(10)
             .background(Color.white.opacity(0.05))
@@ -1809,7 +2027,7 @@ struct FloatingWidgetView: View {
 
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(spacing: 7) {
-                    ForEach(store.providers.filter { !$0.windows.isEmpty || !$0.notInstalled }) { p in
+                    ForEach(store.providers.filter { !$0.windows.isEmpty || !$0.notInstalled || $0.id == "claude" }) { p in
                         providerMiniCard(p, nowMs: nowMs)
                     }
                 }
@@ -1823,59 +2041,131 @@ struct FloatingWidgetView: View {
         let pct = store.displayPct(for: win)
         let col = store.alertColor(for: win, fallback: Color(hex: slot.colorHex))
         let reset = (win?.stale == false ? win?.resetsAt : nil).map { UsageFmt.at($0, now: store.now) } ?? ""
-        return HStack(spacing: 5) {
+        let title = HStack(spacing: 5) {
             Circle().fill(col).frame(width: 7, height: 7)
             Text(UsageFmt.shortProvider(slot.provider))
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             Text("(\(store.slotTag(slot, win)))")
                 .font(.system(size: 10))
                 .foregroundColor(.white.opacity(0.5))
+                .lineLimit(1)
+                .fixedSize()
             Spacer(minLength: 4)
             Text(store.pctText(win))
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundColor(pct != nil ? col : .white.opacity(0.4))
-            if !reset.isEmpty {
-                Text(reset)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.5))
+                .lineLimit(1)
+                .fixedSize()
+                .layoutPriority(1)
+        }
+        let time = Text(reset)
+            .font(.system(size: 10).monospacedDigit())
+            .foregroundColor(.white.opacity(0.5))
+            .lineLimit(1)
+            .fixedSize()
+        return Group {
+            if reset.isEmpty {
+                title
+            } else {
+                // 한 줄에 다 들어가지 않으면(좁은 카드, 날짜가 붙은 시각) 리셋 시각을 아랫줄로 내린다.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) {
+                        title
+                        time
+                    }
+                    VStack(alignment: .trailing, spacing: 1) {
+                        title
+                        time
+                    }
+                }
             }
         }
         .help(store.slotHelp(slot, win))
     }
 
+    private func claudeWaitingText(_ p: ProviderMetric) -> String {
+        if store.claudePollActive { return t(.waitingClaudePoll) }
+        return store.claudeCliPoll && p.notInstalled ? t(.claudeNoCli) : t(.waitingClaude)
+    }
+
+    @ViewBuilder
+    private func planBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9.5))
+            .foregroundColor(.white.opacity(0.65))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Color.white.opacity(0.08))
+            .cornerRadius(4)
+            .help(text)
+    }
+
+    private func cardHeader(_ p: ProviderMetric, nowMs: Double) -> some View {
+        let name = HStack(spacing: 6) {
+            Circle().fill(p.accent).frame(width: 7, height: 7)
+            Text(p.name)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        let ago = Text(p.fetchedAt.map { UsageFmt.ago(nowMs - $0, t) } ?? t(.noData))
+            .font(.system(size: 9.5))
+            .foregroundColor(.white.opacity(0.45))
+            .lineLimit(1)
+            .fixedSize()
+            .layoutPriority(1)
+        let badge = p.badge ?? ""
+        return Group {
+            if badge.isEmpty {
+                HStack(spacing: 6) {
+                    name
+                    Spacer(minLength: 4)
+                    ago
+                }
+            } else {
+                // 이름·배지·시각이 한 줄에 다 들어가지 않으면 배지를 아랫줄로 내린다.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        name
+                        planBadge(badge)
+                        Spacer(minLength: 4)
+                        ago
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            name
+                            Spacer(minLength: 4)
+                            ago
+                        }
+                        planBadge(badge).padding(.leading, 13)
+                    }
+                }
+            }
+        }
+    }
+
     private func providerMiniCard(_ p: ProviderMetric, nowMs: Double) -> some View {
         let errText = t.errorText(p.errorCode) ?? p.error
         return VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Circle().fill(p.accent).frame(width: 7, height: 7)
-                Text(p.name)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundColor(.white)
-                if let badge = p.badge, !badge.isEmpty {
-                    Text(badge)
-                        .font(.system(size: 9.5))
-                        .foregroundColor(.white.opacity(0.65))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.white.opacity(0.08))
-                        .cornerRadius(4)
-                }
-                Spacer()
-                Text(p.fetchedAt.map { UsageFmt.ago(nowMs - $0, t) } ?? t(.noData))
-                    .font(.system(size: 9.5))
-                    .foregroundColor(.white.opacity(0.45))
-            }
+            cardHeader(p, nowMs: nowMs)
             if p.windows.isEmpty {
-                Text(errText ?? (p.id == "claude" ? t(.waitingClaude) : t(.noCache)))
+                Text(errText ?? (p.id == "claude" ? claudeWaitingText(p) : t(.noCache)))
                     .font(.system(size: 10))
                     .foregroundColor(.white.opacity(0.5))
+                    .fixedSize(horizontal: false, vertical: true)
                     .help(p.error ?? "")
             } else {
                 if let errText {
                     Text(errText)
                         .font(.system(size: 9.5))
                         .foregroundColor(Color(hex: "#f59e0b").opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
                         .help(p.error ?? "")
                 }
                 ForEach(p.windows) { w in
@@ -1894,15 +2184,20 @@ struct FloatingWidgetView: View {
     private func windowRow(_ w: WindowMetric, accent: Color, nowMs: Double) -> some View {
         let pct = store.displayPct(for: w)
         return VStack(spacing: 3) {
-            HStack {
+            HStack(spacing: 5) {
                 Text(t.windowLabel(w.name))
                     .font(.system(size: 10.5))
                     .foregroundColor(.white.opacity(0.75))
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 4)
                 if let pct {
                     Text("\(store.barModeLeft ? t(.left) : t(.used)) \(Int(round(pct)))%")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(.white)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .layoutPriority(1)
                 } else {
                     Text("–")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -1911,12 +2206,17 @@ struct FloatingWidgetView: View {
                         Text("· \(t(.staleNote))")
                             .font(.system(size: 10))
                             .foregroundColor(.white.opacity(0.45))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                 }
                 if !w.stale, let r = w.resetsAt {
                     Text("· \(UsageFmt.rel(r - nowMs, t))")
                         .font(.system(size: 10))
                         .foregroundColor(.white.opacity(0.5))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .layoutPriority(1)
                 }
             }
             GeometryReader { geo in
@@ -1979,16 +2279,19 @@ struct FloatingWidgetView: View {
     }
 
     private func hookStatusLine(_ status: String?) -> some View {
+        // CLI 자동 조회가 돌고 있으면 훅은 선택 사항이고, 훅에 문제가 있어도 수집은 계속된다.
+        let polling = store.claudePollActive
+        let note = polling ? " " + t(.hookPollNote) : ""
         let (text, color): (String, Color) = {
             switch status {
             case nil: return (t(.hookChecking), .white.opacity(0.5))
             case "connected": return ("✓ " + t(.hookConnected), Color(hex: "#34d399"))
-            case "not_configured": return (t(.hookNotConfigured), .white.opacity(0.7))
-            case "outdated": return (t(.hookOutdated), Color(hex: "#fbbf24"))
-            case "missing": return (t(.hookMissing), Color(hex: "#fbbf24"))
-            case "other": return (t(.hookOther), .white.opacity(0.7))
-            case "invalid_json": return (t(.hookInvalidJson), Color(hex: "#f87171"))
-            case "invalid_shape": return (t(.hookInvalidShape), Color(hex: "#f87171"))
+            case "not_configured": return (polling ? t(.hookOptional) : t(.hookNotConfigured), .white.opacity(0.7))
+            case "outdated": return (t(.hookOutdated) + note, Color(hex: "#fbbf24"))
+            case "missing": return (t(.hookMissing) + note, Color(hex: "#fbbf24"))
+            case "other": return (t(.hookOther, store.hookSettingsFile) + note, .white.opacity(0.7))
+            case "invalid_json": return (t(.hookInvalidJson, store.hookSettingsFile) + note, Color(hex: "#f87171"))
+            case "invalid_shape": return (t(.hookInvalidShape, store.hookSettingsFile) + note, Color(hex: "#f87171"))
             case "no_node": return (t(.hookNeedsNode), Color(hex: "#fbbf24"))
             case "helper_missing": return (t(.helperMissing), Color(hex: "#f87171"))
             default: return (t(.hookUnknown), .white.opacity(0.6))
@@ -2163,6 +2466,15 @@ struct FloatingWidgetView: View {
                             }
                         }
                     }
+
+                    Toggle(isOn: $store.claudeCliPoll) {
+                        Text(t(.claudePollToggle))
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.85))
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .help(t(.claudePollHelp))
 
                     Button(action: { store.resetDefaults() }) {
                         Text(t(.resetAll))
@@ -2352,7 +2664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var isProgrammaticResize = false
 
     private var compactSize: NSSize {
-        store.orbSize.windowSize(for: store.compactStyle, activeCount: store.activeSlots.count)
+        store.orbSize.windowSize(for: store.compactStyle, slots: store.activeSlots)
     }
 
     private var savedExpandedSize: NSSize {
@@ -2616,6 +2928,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .helperMissing: text = t(.helperMissing)
             case .timedOut: text = t(.refreshTimedOut)
             case .launchFailed(let msg): text = t(.refreshLaunchFailed, msg)
+            case .helperFailed(let code): text = t(.refreshHelperFailed, String(code))
             }
             let warn = NSMenuItem(title: "⚠︎ " + text, action: #selector(menuExpandDetails), keyEquivalent: "")
             warn.target = self
