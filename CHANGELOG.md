@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 - **Claude usage without the hook**: Claude usage is now read by running the official `claude` CLI (`claude -p '/usage' --output-format json --no-session-persistence`) every 5 minutes, in the VS Code extension and both desktop apps. It spends no model tokens and reads no login tokens or cookies. The `statusLine` hook is now optional and adds instant updates after each terminal response; for each window, the newer reading wins.
 - **Safeguards**: A `claude` version that would treat `/usage` as a normal prompt is detected and not run automatically again until the CLI changes. Automatic checks pause for 15 minutes after a rate limit (429). Both cases have their own message in English and Korean.
