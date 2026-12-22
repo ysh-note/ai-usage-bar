@@ -161,7 +161,7 @@ test('refreshSource(claude): 성공 값을 저장하고, 5분 간격과 자동 �
   assert.strictEqual(saved.providers.claude.windows['5h'].used, 21);
   assert.strictEqual(saved.fetchedGen, saved.claimGen);
   assert.strictEqual(saved.errorCode, null);
-  assert.ok(!/SECRET|secret@|999|12345/.test(fs.readFileSync(CACHE, 'utf8')), '계정·금액 필드가 캐시에 들어가면 안 된다');
+  assert.ok(!/SECRET|secret@|accountUuid|emailAddress|limit_dollars|used_credits|extra_usage|oauthAccount/.test(fs.readFileSync(CACHE, 'utf8')), '계정·금액 필드가 캐시에 들어가면 안 된다');
   if (!IS_WIN) assert.strictEqual(fs.statSync(CACHE).mode & 0o777, 0o600);
 
   await refreshSource('claude', { bins });
