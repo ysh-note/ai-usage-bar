@@ -1145,7 +1145,9 @@ fn read_claude_local(file: &Path, fresh: bool) -> Option<ClaudeLocal> {
     static MEMO: Mutex<Option<Memo>> = Mutex::new(None);
     let meta = fs::metadata(file).ok()?;
     let (mtime, len) = (meta.modified().ok()?, meta.len());
-    if !fresh {
+    // Skip memoization for freshly written files so coarse mtime ticks (e.g. Windows) never serve stale reads.
+    let stable = mtime.elapsed().map(|d| d >= Duration::from_millis(1500)).unwrap_or(false);
+    if !fresh && stable {
         let memo = MEMO.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((f, m, l, value)) = memo.as_ref() {
             if f == file && *m == mtime && *l == len {
@@ -1154,7 +1156,8 @@ fn read_claude_local(file: &Path, fresh: bool) -> Option<ClaudeLocal> {
         }
     }
     let value = fs::read(file).ok().and_then(|b| extract_claude_local(&b));
-    *MEMO.lock().unwrap_or_else(PoisonError::into_inner) = Some((file.to_path_buf(), mtime, len, value.clone()));
+    *MEMO.lock().unwrap_or_else(PoisonError::into_inner) =
+        stable.then(|| (file.to_path_buf(), mtime, len, value.clone()));
     value
 }
 
