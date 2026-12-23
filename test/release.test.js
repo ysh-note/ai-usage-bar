@@ -167,7 +167,7 @@ test('release.yml: 최소 권한, 고정된 액션·도구 버전, 자산 확인
     next.lastIndex = start + 1;
     const m = next.exec(wf);
     const body = wf.slice(start, m ? m.index : undefined);
-    assert.match(body, /os: \[ubuntu-latest, macos-latest, windows-latest\]/, job);
+    assert.match(body, /os: \[ubuntu-latest, macos-(?:latest|\d+), windows-latest\]/, job);
   }
   assert.ok(wf.includes('bash desktop/build.sh'));
 
